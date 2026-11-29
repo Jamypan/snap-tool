@@ -3321,11 +3321,15 @@ class Overlay(QWidget):
         self.update()
         return True
 
-    def set_record_mode(self, on: bool = True, window_picker=None) -> None:
+    def set_record_mode(self, on: bool = True, window_picker=None,
+                        mode: str = "rect") -> None:
         """v52：切换为录屏选区流程。框选松开 / 窗口单击即发 record_selected。
 
         与长截图一样复用 Overlay 的框选 / 窗口高亮交互，但确认后不进编辑器，
         而是把局部逻辑矩形交给宿主换算物理区域并开始录制。
+
+        v53.3：mode 为录屏方式——"rect" 拖动框选；"window" 悬停高亮窗口、
+        单击即录（与长截图同款 picking 交互；没有 window_picker 时退回框选）。
         """
         self.record_mode = on
         self.long_mode = False
@@ -3343,11 +3347,24 @@ class Overlay(QWidget):
             "开始录屏 (Enter)" if on else "确认选区，进入程序窗口继续编辑 (Enter)"
         )
         if on:
+            if mode == "window" and window_picker is not None:
+                # 窗口录屏：进入 picking 态，悬停高亮窗口，单击 / 回车即录
+                self.capture_mode = "window"
+                self._window_picker = window_picker
+                self._mode = "picking"
+            else:
+                self.capture_mode = "rect"
+                self._window_picker = None
+                self._mode = "idle"
             self.mode_strip.hide()
         else:
+            self.capture_mode = "rect"
+            self._window_picker = None
+            self._mode = "idle"
             self._place_strip()
             self.mode_strip.show()
             self.mode_strip.raise_()
+        self.update()
 
     def set_capture_mode(self, mode: str, window_picker=None) -> None:
         """在 setGeometry 之后、show 之前调用。
