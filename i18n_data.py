@@ -1902,6 +1902,11 @@ _ROWS.update({
         "Kopieren fehlgeschlagen – bitte Maschinen-ID markieren und Strg+C drücken",
         "Error al copiar: seleccione el ID de máquina y pulse Ctrl+C",
     ),
+    "所有文件": (
+        "所有文件", "所有檔案", "All Files",
+        "すべてのファイル", "모든 파일",
+        "Tous les fichiers", "Alle Dateien", "Todos los archivos",
+    ),
     "软件信息": (
         "软件信息", "軟體資訊", "Software Info",
         "ソフトウェア情報", "소프트웨어 정보",
