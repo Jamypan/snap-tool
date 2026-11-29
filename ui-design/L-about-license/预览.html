@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>截屏助手 · 关于窗口整合授权/升级 · 静态设计预览</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#f4f2ed;color:#1c1c1e;font-family:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;padding:40px 30px 70px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto}
+  h1{font-size:24px;font-weight:700}
+  .lede{margin-top:9px;font-size:13.5px;line-height:1.8;color:#6b6660}
+  .row{display:flex;flex-wrap:wrap;gap:18px;margin-top:26px}
+  .item{width:548px;background:#fff;border:1px solid #e5dfd3;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(80,66,48,.06)}
+  .item.wide{width:1114px}
+  .shot{background:#e9eef2;overflow:hidden}
+  .shot img{width:100%;display:block}
+  .cap{padding:12px 16px 14px;border-top:1px solid #efeae1}
+  .cap b{font-size:13.5px}
+  .cap span{display:block;font-size:12px;color:#8a827a;margin-top:4px;line-height:1.6}
+  .cap a{font-size:12px;color:#ea6a0c;text-decoration:none;margin-left:8px}
+  .note{margin-top:30px;background:#fff;border:1px solid #e5dfd3;border-left:3px solid #e8a33d;border-radius:9px;padding:15px 18px;font-size:12.5px;line-height:1.9;color:#57524c}
+  .note b{color:#1c1c1e}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>截屏助手 · 关于窗口整合授权 / 升级 · 静态设计</h1>
+  <p class="lede">把原本独立的授权弹窗并进「关于」窗口：顶部常显授权状态，下面用「软件信息 / 授权与升级」两个 Tab 承载内容。纯静态设计稿，未改任何程序代码。</p>
+
+  <div class="row">
+    <div class="item">
+      <div class="shot"><img src="png/a1.png" alt="软件信息页"></div>
+      <div class="cap"><b>① 关于 · 软件信息（未激活）</b><span>顶部状态条常显未激活与今日免费次数，右侧「去升级」一键直达授权页。<a href="a1.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item">
+      <div class="shot"><img src="png/a3.png" alt="已激活"></div>
+      <div class="cap"><b>② 授权与升级 · 已激活</b><span>状态条变绿，7 项功能打勾，激活区变成绑定机器码。<a href="a3.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item wide">
+      <div class="shot"><img src="png/a2.png" alt="授权与升级未激活"></div>
+      <div class="cap"><b>③ 授权与升级 · 未激活</b><span>原 V53 弹窗的三步流程（复制机器码 → 购买 → 激活码/邀请码）平移进窗口，保持原有授权机制。<a href="a2.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item wide">
+      <div class="shot"><img src="png/a4.png" alt="设计说明"></div>
+      <div class="cap"><b>④ 设计说明</b><span>6 个关键点讲清"绑定"后的入口、状态流转与取舍。<a href="a4.html">打开 HTML</a></span></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>设计取舍：</b>用 Tab 而不是把授权内容铺在软件信息下面——授权页有三步流程和 7 项功能，直接堆会让「关于」变得很长；Tab 保持窗口紧凑，且授权状态条始终可见。<br>
+    <b>待你拍板：</b>① 独立的「升级到专业版」入口是否保留（本稿按不保留，统一走「关于」）；② 7 项高级功能列表放授权页（本稿）还是软件信息页。<br>
+    <b>提示：</b>机器码为示例占位；版本号写当前 V52.1，授权模块本身是 V53 规划功能。控件不可实际操作，点「打开 HTML」可看原稿。
+  </div>
+</div>
+</body>
+</html>

@@ -1881,5 +1881,87 @@ _ROWS.update({
         "Las capturas básicas siempre son gratis. Sin Pro, tienes algunos usos gratuitos al día (compartidos entre las 7 funciones, se reinician cada día). Pro desbloquea 7 funciones avanzadas: captura larga con desplazamiento, OCR, rotación/espejo, extremos de flecha, transparencia y opacidad de relleno, zoom del lienzo y grabación de pantalla. Abra 'Licencia y actualización', copie el ID de máquina para obtener un código de activación (un código por equipo) o use un código de invitación antes de que caduque, y haga clic en 'Desbloquear ahora'. La verificación es local: sin internet ni cargo. La licencia se guarda en la carpeta de configuración y persiste tras reiniciar.",
     ),
 
+    # ---- V53.2 关于窗口整合授权 ----
+    "软件信息": (
+        "软件信息", "軟體資訊", "Software Info",
+        "ソフトウェア情報", "소프트웨어 정보",
+        "Informations sur le logiciel", "Software-Info", "Información del software",
+    ),
+    "去升级": (
+        "去升级", "去升級", "Upgrade",
+        "アップグレード", "업그레이드",
+        "Mettre à niveau", "Upgrade", "Actualizar",
+    ),
+    "授权详情": (
+        "授权详情", "授權詳情", "License details",
+        "ライセンス情報", "라이선스 상세",
+        "Détails de licence", "Lizenzdetails", "Detalles de licencia",
+    ),
+    "专业版包含 7 项高级功能": (
+        "专业版包含 7 项高级功能", "專業版包含 7 項進階功能",
+        "Pro includes 7 advanced features",
+        "プロ版は7つの高度機能を搭載",
+        "프로 버전은 고급 기능 7개 포함",
+        "La version Pro comprend 7 fonctions avancées",
+        "Pro umfasst 7 erweiterte Funktionen",
+        "La versión Pro incluye 7 funciones avanzadas",
+    ),
+    "专业版功能 · 已全部解锁": (
+        "专业版功能 · 已全部解锁", "專業版功能 · 已全部解鎖",
+        "Pro features · all unlocked",
+        "プロ版機能 · すべて解除済み",
+        "프로 기능 · 모두 잠금 해제됨",
+        "Fonctions Pro · toutes déverrouillées",
+        "Pro-Funktionen · alle freigeschaltet",
+        "Funciones Pro · todas desbloqueadas",
+    ),
+    "已解锁专业版 · 永久授权 · 无需联网 · 7 项高级功能全部可用": (
+        "已解锁专业版 · 永久授权 · 无需联网 · 7 项高级功能全部可用",
+        "已解鎖專業版 · 永久授權 · 無需連網 · 7 項進階功能全部可用",
+        "Pro unlocked · permanent license · offline · all 7 advanced features available",
+        "プロ版ロック解除 · 永久ライセンス · オフライン · 高度機能7件すべて利用可",
+        "프로 잠금 해제 · 영구 라이선스 · 오프라인 · 고급 기능 7개 모두 사용 가능",
+        "Pro déverrouillé · licence permanente · hors ligne · 7 fonctions avancées disponibles",
+        "Pro freigeschaltet · Dauerlizenz · offline · alle 7 erweiterten Funktionen verfügbar",
+        "Pro desbloqueado · licencia permanente · sin internet · 7 funciones avanzadas disponibles",
+    ),
+    "旋转 / 镜像": (
+        "旋转 / 镜像", "旋轉 / 鏡像", "Rotate / Mirror",
+        "回転 / ミラー", "회전 / 미러",
+        "Rotation / Miroir", "Drehen / Spiegeln", "Rotar / Espejo",
+    ),
+    "透明色与填充透明度": (
+        "透明色与填充透明度", "透明色與填充透明度",
+        "Transparent color & fill opacity",
+        "透過色と塗り透明度", "투명 색상 및 채우기 투명도",
+        "Couleur transparente et opacité de remplissage",
+        "Transparente Farbe & Füllalpha",
+        "Color transparente y opacidad de relleno",
+    ),
+    "画布视图放缩": (
+        "画布视图放缩", "畫布視圖放縮", "Canvas zoom",
+        "キャンバス表示の拡大縮小", "캔버스 보기 확대/축소",
+        "Zoom du canevas", "Canvas-Zoom", "Zoom del lienzo",
+    ),
+    "绑定机器码：{code}": (
+        "绑定机器码：{code}", "綁定機器碼：{code}",
+        "Bound machine ID: {code}",
+        "バインド済みマシン ID：{code}",
+        "연결된 머신 ID: {code}",
+        "Identifiant machine lié : {code}",
+        "Gebundene Maschinen-ID: {code}",
+        "ID de máquina vinculado: {code}",
+    ),
+    "基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数": (
+        "基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数",
+        "基礎功能一直免費 · 永久授權 · 一機一碼 · 本機重裝不限次數",
+        "Basic features always free · permanent license · one machine one code · unlimited reinstalls",
+        "基本機能は常に無料 · 永久ライセンス · 1台1コード · 再インストール無制限",
+        "기본 기능은 항상 무료 · 영구 라이선스 · 1대 1코드 · 재설치 무제한",
+        "Fonctions de base gratuites · licence permanente · un code par machine · réinstallations illimitées",
+        "Grundfunktionen dauerhaft gratis · Dauerlizenz · ein Code pro Gerät · unbegrenzte Neuinstallation",
+        "Funciones básicas gratis · licencia permanente · un código por equipo · reinstalaciones ilimitadas",
+    ),
+
 })
 

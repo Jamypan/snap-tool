@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>关于 · 授权与升级 · 设计说明</title>
+<link rel="stylesheet" href="_style.css">
+</head>
+<body class="doc">
+<div class="wrap">
+  <h1>把「授权与升级」并入「关于」窗口 · 设计说明</h1>
+  <p class="lede">现在授权是独立弹窗（V53 规划）。本稿把它并进「关于」：顶部常显授权状态，下面用两个 Tab 分别放软件信息和授权详情。纯静态稿，未改程序代码。</p>
+
+  <div class="row">
+
+    <div class="item">
+      <div class="cap"><b>① 一个入口，不再有独立升级窗</b><span>主界面/托盘的「关于」打开同一个窗口，授权和升级都在里面完成，不用记两个入口。</span></div>
+    </div>
+    <div class="item">
+      <div class="cap"><b>② 打开即见授权状态</b><span>顶部状态条常显「未激活 / 已解锁」和今日免费次数，不用切 Tab 就知道能不能用高级功能。</span></div>
+    </div>
+    <div class="item">
+      <div class="cap"><b>③ 一键直达授权页</b><span>点状态条的「去升级」，自动切到「授权与升级」Tab，省掉一次弹窗。</span></div>
+    </div>
+    <div class="item">
+      <div class="cap"><b>④ 激活后原地更新</b><span>激活成功不弹新窗：状态条变绿、7 项功能打勾，输入框变成绑定机器码。</span></div>
+    </div>
+    <div class="item">
+      <div class="cap"><b>⑤ 沿用现有授权机制</b><span>机器码、激活码、邀请码、license.dat 导入、本地验签全部不变，只是换了呈现位置。</span></div>
+    </div>
+    <div class="item">
+      <div class="cap"><b>⑥ 不联网、不扣款</b><span>机器码打开窗口时才采集，界面上写明"只在本机生成，不联网、不上传"。</span></div>
+    </div>
+
+  </div>
+
+  <div class="note">
+    <b>设计取舍：</b>用 Tab 而不是把授权内容堆在软件信息下面——授权页有三步流程和 7 项功能，直接铺开会让「关于」变得很长，Tab 能保持窗口紧凑。<br>
+    <b>待你拍板：</b>① 独立的「升级到专业版」入口是否保留（本稿按不保留，统一走「关于」）；② 7 项高级功能列表放在授权页（本稿）还是软件信息页。<br>
+    <b>说明：</b>界面里的机器码是示例占位；版本号写的是当前 V52.1，授权模块本身是 V53 规划功能。这是静态稿，控件不可实际操作。
+  </div>
+</div>
+</body>
+</html>
