@@ -69,6 +69,7 @@ class LicensePanel(QWidget):
         super().__init__(parent)
         self.setObjectName("licensePanel")
         self.setStyleSheet(PANEL_QSS)
+        self._picking = False          # 选文件进行中：防止重复弹框
         self._build_ui()
         LANG.changed.connect(self.retranslate_ui)
         self._refresh_state()
@@ -248,37 +249,58 @@ class LicensePanel(QWidget):
         QDesktopServices.openUrl(QUrl(BUY_URL))
 
     def _import_file(self) -> None:
-        """V53.4：选文件走 COM 原生对话框。
+        """V53.5：选一个 license.dat 导进来激活。
 
-        Qt 的 getOpenFileName 会在该打包环境里卡死界面（与 V52.2 保存位置
-        同类问题），所以原生优先；拿不到时才退回 Qt 自绘对话框
-        （DontUseNativeDialog，不再碰系统 shell 对话框）。
+        原生 COM 选文件优先；真的拿不到才退到 Qt 自绘对话框（显式
+        DontUseNativeDialog + 置顶，不再碰系统 shell 对话框）。
+        V53.4 把「用户取消」也当成失败，取消后紧接着又弹一个 Qt 框，
+        看着就像卡死；这里取消即返回，不再弹第二个框。
         """
-        path = ""
+        if self._picking:
+            return
+        self._picking = True
+        self._import_b.setEnabled(False)
+        self._result.setStyleSheet("color:#5c5c62;")
+        self._result.setText(t("正在等待选择 license.dat…"))
+        QApplication.processEvents()        # 让提示先落到界面上
         try:
-            from folder_picker import pick_file
-            owner = 0
-            win = self.window()
-            if win is not None and win.isVisible():
-                owner = int(win.winId())
-            path = pick_file(
-                t("导入 license.dat"), str(Path.home()), owner,
-                [("license.dat", "*.dat"), (t("所有文件"), "*.*")],
-            ) or ""
-        except Exception:  # noqa: BLE001 —— 原生对话框不可用 / 取消都走这里
-            path = ""
+            path = self._pick_license_file()
+        finally:
+            self._picking = False
+            self._import_b.setEnabled(True)
         if not path:
-            try:
-                path, _ = QFileDialog.getOpenFileName(
-                    self, t("导入 license.dat"), str(Path.home()),
-                    "license.dat (*.dat);;All Files (*)",
-                    options=QFileDialog.DontUseNativeDialog)
-            except Exception:  # noqa: BLE001
-                path = ""
-        if not path:
+            self._result.setText("")        # 用户取消：安静返回
             return
         ok, reason = import_license_file(path)
         self._finish(ok, reason)
+
+    def _pick_license_file(self) -> str:
+        """弹原生选文件窗；取消返回空串，环境不支持时抛异常由上层兜底。"""
+        from folder_picker import pick_file
+
+        owner = 0
+        win = self.window()
+        if win is not None and win.isVisible():
+            owner = int(win.winId())
+        try:
+            return pick_file(
+                t("导入 license.dat"), str(Path.home()), owner,
+                [("license.dat", "*.dat"), (t("所有文件"), "*.*")],
+            ) or ""
+        except Exception:  # noqa: BLE001 —— 原生对话框不可用
+            return self._pick_license_file_qt()
+
+    def _pick_license_file_qt(self) -> str:
+        """Qt 自绘兜底：不经系统 shell 对话框，且置顶以免被主窗挡住。"""
+        dlg = QFileDialog(self, t("导入 license.dat"), str(Path.home()))
+        dlg.setOption(QFileDialog.DontUseNativeDialog, True)
+        dlg.setNameFilters(["license.dat (*.dat)", f"{t('所有文件')} (*.*)"])
+        dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        dlg.setModal(True)
+        if dlg.exec() != QDialog.Accepted:
+            return ""
+        files = dlg.selectedFiles()
+        return files[0] if files else ""
 
     def _unlock(self) -> None:
         code = self._input.text().strip()

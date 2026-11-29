@@ -7418,7 +7418,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53.4", APP_VERSION == "V53.4", APP_VERSION)
+    record("AV1 版本号常量为 V53.5", APP_VERSION == "V53.5", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8324,17 +8324,68 @@ def test_v532_about_license_tabs() -> None:
                       and "def pick_file" in fp_src
                       and "FOS_FILEMUSTEXIST" in fp_src
                       and "COMDLG_FILTERSPEC" in fp_src)
-        # 导入按钮不再直接调用 Qt 原生对话框，且兜底显式禁用原生
+        # 导入按钮走 pick_file，Qt 兜底为实例对话框且显式禁用原生
         ok_lic = ("pick_file(" in lic_src2
                   and "DontUseNativeDialog" in lic_src2
-                  and "getOpenFileName(" in lic_src2)
-        # 参数不能落在原生 shell 对话框：旧写法（无 options、parent=self）已移除
-        ok_no_native = ("options=QFileDialog.DontUseNativeDialog" in lic_src2)
+                  and "QFileDialog(self" in lic_src2)
+        ok_no_native = ("dlg.setOption(QFileDialog.DontUseNativeDialog, True)"
+                        in lic_src2)
         ok_avail = _fp.available()
         bf13 = ok_fp_file and ok_lic and ok_no_native and ok_avail
         record("BF13 导入授权走 COM 选文件（Qt 仅非原生兜底）", bf13,
                f"pick_file={ok_fp_file} 接入={ok_lic} 禁用原生={ok_no_native} "
                f"COM可用={ok_avail}")
+
+        # BF14 v53.5 「导入 license.dat 挂起」：主线程套间 + 取消语义 + 不冻界面
+        # (1) MTA 兜底：工作线程用 OleInitialize，且 owner 必须传 0
+        ok_worker = ("_ole32.OleInitialize(None)" in fp_src
+                     and "_pick_blocking(title, initial, 0, folder, filters)"
+                     in fp_src
+                     and "_bring_to_front" in fp_src
+                     and "SetForegroundWindow" in fp_src)
+        # (2) 取消与失败分开：只有 ERROR_CANCELLED 返回 None，其它抛异常
+        ok_cancel = ("HRESULT_CANCELLED" in fp_src
+                     and "return None" in fp_src
+                     and "raise FolderPickerUnavailable" in fp_src
+                     and "文件对话框打开失败" in fp_src)
+        # (3) MTA 兜底路径不再 busy-wait：改用 QEventLoop 抽事件
+        ok_pump = ("QEventLoop" in fp_src
+                   and "ExcludeUserInputEvents" in fp_src
+                   and fp_src.count("while not done.wait(0.05)") == 1)
+        # (4) 取消后不再弹第二个框：行为验证（patch 掉原生选择 → 空串）
+        from lic_ui import LicensePanel
+        panel = LicensePanel()
+        panel.show()
+        called = {"qt": 0}
+        orig_pick = _fp.pick_file
+        orig_qt = panel._pick_license_file_qt
+
+        def _fake_pick(*_a, **_k):
+            return None                     # 用户在原生框里点了取消
+
+        def _boom():
+            called["qt"] += 1
+            return "SHOULD-NOT-BE-USED"
+
+        _fp.pick_file = _fake_pick
+        panel._pick_license_file_qt = _boom
+        try:
+            panel._import_file()
+            ok_no_second = (called["qt"] == 0
+                            and panel._result.text() == ""
+                            and panel._import_b.isEnabled())
+        finally:
+            _fp.pick_file = orig_pick
+            panel._pick_license_file_qt = orig_qt
+            panel.deleteLater()
+        # (5) 防重入：_picking 置位时再点直接返回
+        ok_guard = ("self._picking = False" in lic_src2
+                    and "if self._picking:" in lic_src2)
+        bf14 = (ok_worker and ok_cancel and ok_pump
+                and ok_no_second and ok_guard)
+        record("BF14 选文件不再挂起（取消不重弹 · 等待不冻界面）", bf14,
+               f"工作线程={ok_worker} 取消语义={ok_cancel} 抽事件={ok_pump} "
+               f"不二次弹框={ok_no_second} 防重入={ok_guard}")
     finally:
         L.set_pro_override(True)
         if old_home is None:

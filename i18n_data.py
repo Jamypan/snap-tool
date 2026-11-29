@@ -1907,6 +1907,15 @@ _ROWS.update({
         "すべてのファイル", "모든 파일",
         "Tous les fichiers", "Alle Dateien", "Todos los archivos",
     ),
+    "正在等待选择 license.dat…": (
+        "正在等待选择 license.dat…", "正在等待選擇 license.dat…",
+        "Waiting for you to choose license.dat…",
+        "license.dat の選択を待っています…",
+        "license.dat 선택을 기다리는 중…",
+        "En attente du choix de license.dat…",
+        "Warte auf die Auswahl von license.dat…",
+        "Esperando a que elija license.dat…",
+    ),
     "软件信息": (
         "软件信息", "軟體資訊", "Software Info",
         "ソフトウェア情報", "소프트웨어 정보",

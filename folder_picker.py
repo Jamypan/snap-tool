@@ -16,6 +16,18 @@
 V53.4：同一套 COM 逻辑扩出 pick_file()，给「导入 license.dat」选文件用——
 Qt 原生文件对话框在该打包环境里会卡住界面（与 V52.2 保存位置同类问题），
 选文件也必须绕开。
+
+V53.5：查清了「导入 license.dat 挂起」的真因，三处补强（实测数据见下）：
+  1. 取消与失败分开——Show 返回 HRESULT_FROM_WIN32(ERROR_CANCELLED) 才是
+     用户取消（返回 None）；其它错误一律抛 FolderPickerUnavailable，
+     调用方据此决定要不要兜底，不会在用户取消后又弹第二个框。
+  2. 临时 STA 线程分支不再 busy-wait 死等：有 Qt 事件循环时改用
+     QEventLoop(ExcludeUserInputEvents) 抽事件。实测（probe6）主线程不抽
+     事件时，工作线程里的对话框根本不会出现在窗口枚举里、Show 也不返回，
+     看上去就是程序挂起；一旦主线程照常抽事件，对话框立刻出现并可正常关闭。
+  3. MTA 分支不能把 Qt 窗口句柄跨线程当 owner 传给 IFileOpenDialog——实测
+     一给 owner，Show 会立刻以失败返回（框都不弹）。所以那条分支固定
+     owner=0，再用一个小线程把对话框提到最前，免得被本程序窗口挡住。
 """
 
 from __future__ import annotations
@@ -51,6 +63,7 @@ SIGDN_FILESYSPATH = 0x80058000
 RPC_E_CHANGED_MODE = 0x80010106
 COINIT_APARTMENTTHREADED = 0x2
 CLSCTX_INPROC_SERVER = 0x1
+HRESULT_CANCELLED = 0x800704C7      # HRESULT_FROM_WIN32(ERROR_CANCELLED)
 
 
 class GUID(ctypes.Structure):
@@ -179,20 +192,23 @@ def _pick_blocking(title: str, initial: str | None, owner: int,
                         _release(item)
 
         hwnd = wintypes.HWND(int(owner or 0))
-        hr = _call(dialog, 3, ctypes.c_long, wintypes.HWND)(dialog, hwnd)
-        if hr != 0:                      # 用户取消 / 关闭
+        hr = _call(dialog, 3, ctypes.c_long, wintypes.HWND)(dialog, hwnd) & 0xFFFFFFFF
+        if hr == HRESULT_CANCELLED:      # 用户点了取消 / 关掉窗口
             return None
+        if hr != 0:
+            raise FolderPickerUnavailable(
+                f"文件对话框打开失败：0x{hr:08X}")
 
         result = c_void_p()
         get_result = _call(dialog, 20, ctypes.c_long, POINTER(c_void_p))
         if get_result(dialog, byref(result)) != 0 or not result:
-            return None
+            raise FolderPickerUnavailable("取不到选中的路径")
         try:
             name = c_wchar_p()
             get_name = _call(result, 5, ctypes.c_long, wintypes.DWORD,
                              POINTER(c_wchar_p))
             if get_name(result, SIGDN_FILESYSPATH, byref(name)) != 0:
-                return None
+                raise FolderPickerUnavailable("选中的路径不是本地文件")
             path = name.value or ""
             try:
                 _ole32.CoTaskMemFree(ctypes.cast(name, c_void_p))
@@ -203,6 +219,79 @@ def _pick_blocking(title: str, initial: str | None, owner: int,
             _release(result)
     finally:
         _release(dialog)
+
+
+def _wait_done(done: threading.Event) -> None:
+    """等 STA 线程把对话框关掉；有 Qt 事件循环时抽事件，别让界面假死。
+
+    busy-wait 会占住 GUI 线程、不处理任何消息，5 秒后 Windows 就给窗口挂上
+    「(未响应)」——这正是 V53.4 里「点导入就挂起」的观感。改用
+    QEventLoop(ExcludeUserInputEvents)：重绘 / 定时器照走，用户输入被挡住，
+    不会重复点出第二个框，原生对话框（另一个线程）照样收得到点击。
+    """
+    try:
+        from PySide6.QtCore import (
+            QCoreApplication, QEventLoop, QThread, QTimer,
+        )
+    except Exception:                        # noqa: BLE001 —— 无 Qt 时退回死等
+        QCoreApplication = None              # type: ignore[assignment]
+    app = QCoreApplication.instance() if QCoreApplication is not None else None
+    # 只有在 Qt 主线程里才敢抽事件；别的线程没有事件循环，照旧等着
+    if app is None or app.thread() is not QThread.currentThread():
+        while not done.wait(0.05):
+            pass
+        return
+
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setInterval(40)
+
+    def _poll() -> None:
+        if done.is_set():
+            loop.quit()
+
+    timer.timeout.connect(_poll)
+    timer.start()
+    try:
+        loop.exec(QEventLoop.ExcludeUserInputEvents)
+    finally:
+        timer.stop()
+
+
+def _own_dialog_hwnd() -> int:
+    """找本进程里正在显示的原生对话框窗口（Class #32770）。"""
+    user32 = ctypes.windll.user32
+    pid = os.getpid()
+    found: list[int] = []
+    proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        cls = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(hwnd, cls, 128)
+        owner_pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, byref(owner_pid))
+        if (cls.value == "#32770" and owner_pid.value == pid
+                and user32.IsWindowVisible(hwnd)):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(proc_type(_cb), 0)
+    return found[0] if found else 0
+
+
+def _bring_to_front(timeout: float = 5.0) -> None:
+    """MTA 兜底路径下，原生框没有 owner，主动提到最前免得被本程序窗口挡住。"""
+    import time
+
+    user32 = ctypes.windll.user32
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        hwnd = _own_dialog_hwnd()
+        if hwnd:
+            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001)  # TOPMOST
+            user32.SetForegroundWindow(hwnd)
+            return
+        time.sleep(0.05)
 
 
 def _run(title: str, initial: str | None, owner: int, folder: bool,
@@ -217,13 +306,18 @@ def _run(title: str, initial: str | None, owner: int, folder: bool,
     if hr != RPC_E_CHANGED_MODE:
         raise FolderPickerUnavailable(f"CoInitializeEx 失败：0x{hr:08X}")
 
-    # 主线程已经是 MTA，原生 Shell 对话框会死锁：换一个干净的 STA 线程
+    # 主线程是 MTA（SnapTool 的现实情况：soundcard 在 import 时就把 GUI 线程
+    # 定成了 MTA，而套间类型一旦确定无法再改）。原生 Shell 对话框只能在干净
+    # 的 STA 线程里弹，且：
+    #   · owner 必须传 0（跨线程 owner 会让 Show 立刻失败、框都不弹）；
+    #   · 主线程必须继续抽事件（否则对话框不出现、Show 也不返回）；
+    #   · 弹出来之后再把它提到最前，否则可能落在程序窗口后面。
     box: dict[str, object] = {}
     done = threading.Event()
 
     def _worker() -> None:
         try:
-            code = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
+            code = _ole32.OleInitialize(None) & 0xFFFFFFFF
             if code not in (0, 1):
                 raise FolderPickerUnavailable(
                     f"STA 线程初始化失败：0x{code:08X}")
@@ -235,8 +329,9 @@ def _run(title: str, initial: str | None, owner: int, folder: bool,
 
     threading.Thread(target=_worker, daemon=True,
                      name="snaptool-file-picker").start()
-    while not done.wait(0.05):
-        pass
+    threading.Thread(target=_bring_to_front, daemon=True,
+                     name="snaptool-file-picker-front").start()
+    _wait_done(done)
     if "error" in box:
         raise box["error"]               # type: ignore[misc]
     return box.get("path")               # type: ignore[return-value]
