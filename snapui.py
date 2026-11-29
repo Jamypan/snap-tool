@@ -247,8 +247,8 @@ code { background:#f3f4f6; padding:1px 4px; }
 <p>开始录制后<b>本程序所有窗口自动隐藏</b>，屏幕边缘一圈红框表示正在录，底部悬浮控制条显示<b>计时、声音电平、暂停、停止</b>；按录屏热键（默认 <b>F9</b>）或点控制条的停止键结束，暂停后再按一次该键继续。停止后自动合成视频并保存到设定目录，托盘会提示结果。</p>
 <p class="hint">系统声音录制依赖系统的回录设备（立体声混音 / Stereo Mix）；若未检测到，对应开关会不可用。只开一路声音时，视频里的两种音轨方式效果相同。</p>
 <h2>12. 授权与升级（专业版）</h2>
-<p>基础截图功能<b>一直免费</b>。未激活时每天有少量免费次数，<b>7 项高级功能全局共享、跨日清零</b>；用完再点会弹出升级窗口。专业版解锁：滚动长截图、OCR 取字、旋转 / 镜像、端点箭头、透明色与填充透明度、画布视图放缩、录屏。</p>
-<p>点主窗口「<b>授权与升级</b>」或托盘同名菜单打开升级窗口：先<b>复制机器码</b>发给签发方，购买后拿到<b>激活码</b>（一机一码），或由签发方给<b>邀请码</b>（须在有效期内兑换）；粘贴进输入框点「立即解锁」，也可「导入 license.dat」。解锁只在<b>本地验签</b>，不联网、不扣款；授权写入 <code>%APPDATA%\\SnapTool\\license.dat</code>，重开程序仍有效。</p>
+<p>基础截图功能<b>一直免费</b>。未激活时每天有少量免费次数，<b>7 项高级功能全局共享、跨日清零</b>；用完再点会自动打开「关于」的授权页。专业版解锁：滚动长截图、OCR 取字、旋转 / 镜像、端点箭头、透明色与填充透明度、画布视图放缩、录屏。</p>
+<p>点主窗口「<b>关于</b>」（或托盘「关于…」）打开窗口，再切到「<b>授权与升级</b>」Tab：先<b>复制机器码</b>发给签发方，购买后拿到<b>激活码</b>（一机一码），或由签发方给<b>邀请码</b>（须在有效期内兑换）；粘贴进输入框点「立即解锁」，也可「导入 license.dat」。解锁只在<b>本地验签</b>，不联网、不扣款；授权写入 <code>%APPDATA%\\SnapTool\\license.dat</code>，重开程序仍有效。</p>
 <p class="hint">机器码由主板与系统盘序列号生成，只在本机计算、不上传。本机重装不限次数，同一激活码可重复使用；换机需重新签发。邀请码有截止时间（默认 2027-11-29 10:59:59），过期无效。</p>
 </body></html>
 """
@@ -729,11 +729,8 @@ class CommandPanel(QWidget):
         group(right, "g_help", self._lbl_mode)
         add(right, "help_help", "help", "使用说明", "10 个完整操作文档",
             lambda: owner.help_requested.emit("help"))
-        up_row = add(right, "upgrade", "key", "授权与升级",
-                     "专业版 7 项高级功能 · 一机一码",
-                     lambda: owner.upgrade_requested.emit(), obj="upgrade")
-        up_row.set_pro(True)
-        add(right, "about", "smile", "关于", "版本信息 · 联系邮箱",
+        # V53.2：授权与升级并入「关于」窗口，不再单列一行
+        add(right, "about", "smile", "关于", "版本信息 · 授权与升级 · 联系邮箱",
             lambda: self._owner.about_requested.emit(), obj="about")
 
         # 窗口被拉高时多余的高度留在列尾，避免标题 / 副标题被拉开
@@ -826,9 +823,8 @@ class CommandPanel(QWidget):
         self._rows["language"].set_texts(t("界面语言"), t("8 种语言 · 可跟随系统"), "")
         self._rows["pen_smooth"].set_texts(t("画笔平滑度"), t("关闭 / 轻度 / 中等 / 强"), "")
         self._rows["help_help"].set_texts(t("使用说明"), t("10 个完整操作文档"), "")
-        self._rows["upgrade"].set_texts(t("授权与升级"),
-                                        t("专业版 7 项高级功能 · 一机一码"), "")
-        self._rows["about"].set_texts(t("关于"), t("版本信息 · 联系邮箱"), "")
+        self._rows["about"].set_texts(
+            t("关于"), t("版本信息 · 授权与升级 · 联系邮箱"), "")
         self._btn_quit.setText(t("退出"))
         self._btn_quit._restyle()
         self.set_shot_hotkey_label(
