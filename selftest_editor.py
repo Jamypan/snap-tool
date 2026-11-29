@@ -7418,7 +7418,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53.3", APP_VERSION == "V53.3", APP_VERSION)
+    record("AV1 版本号常量为 V53.4", APP_VERSION == "V53.4", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8313,6 +8313,28 @@ def test_v532_about_license_tabs() -> None:
         bf12 = ok_win and ok_rect and ok_fb and ok_pass
         record("BF12 窗口录屏进入拾取态且框选不受影响", bf12,
                f"窗口={ok_win} 框选={ok_rect} 退回={ok_fb} 传参={ok_pass}")
+
+        # BF13 v53.4 导入 license.dat 改走 COM 原生选文件，Qt 只做非原生兜底
+        fp_src = Path(Path(__file__).with_name("folder_picker.py")).read_text(
+            encoding="utf-8")
+        lic_src2 = Path(Path(__file__).with_name("lic_ui.py")).read_text(
+            encoding="utf-8")
+        import folder_picker as _fp
+        ok_fp_file = (callable(getattr(_fp, "pick_file", None))
+                      and "def pick_file" in fp_src
+                      and "FOS_FILEMUSTEXIST" in fp_src
+                      and "COMDLG_FILTERSPEC" in fp_src)
+        # 导入按钮不再直接调用 Qt 原生对话框，且兜底显式禁用原生
+        ok_lic = ("pick_file(" in lic_src2
+                  and "DontUseNativeDialog" in lic_src2
+                  and "getOpenFileName(" in lic_src2)
+        # 参数不能落在原生 shell 对话框：旧写法（无 options、parent=self）已移除
+        ok_no_native = ("options=QFileDialog.DontUseNativeDialog" in lic_src2)
+        ok_avail = _fp.available()
+        bf13 = ok_fp_file and ok_lic and ok_no_native and ok_avail
+        record("BF13 导入授权走 COM 选文件（Qt 仅非原生兜底）", bf13,
+               f"pick_file={ok_fp_file} 接入={ok_lic} 禁用原生={ok_no_native} "
+               f"COM可用={ok_avail}")
     finally:
         L.set_pro_override(True)
         if old_home is None:

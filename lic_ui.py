@@ -9,6 +9,8 @@ UpgradeDialog 只保留给旧调用方 / 自测使用，不再作为程序入口
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -246,8 +248,33 @@ class LicensePanel(QWidget):
         QDesktopServices.openUrl(QUrl(BUY_URL))
 
     def _import_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, t("导入 license.dat"), "", "license.dat (*.dat);;All Files (*)")
+        """V53.4：选文件走 COM 原生对话框。
+
+        Qt 的 getOpenFileName 会在该打包环境里卡死界面（与 V52.2 保存位置
+        同类问题），所以原生优先；拿不到时才退回 Qt 自绘对话框
+        （DontUseNativeDialog，不再碰系统 shell 对话框）。
+        """
+        path = ""
+        try:
+            from folder_picker import pick_file
+            owner = 0
+            win = self.window()
+            if win is not None and win.isVisible():
+                owner = int(win.winId())
+            path = pick_file(
+                t("导入 license.dat"), str(Path.home()), owner,
+                [("license.dat", "*.dat"), (t("所有文件"), "*.*")],
+            ) or ""
+        except Exception:  # noqa: BLE001 —— 原生对话框不可用 / 取消都走这里
+            path = ""
+        if not path:
+            try:
+                path, _ = QFileDialog.getOpenFileName(
+                    self, t("导入 license.dat"), str(Path.home()),
+                    "license.dat (*.dat);;All Files (*)",
+                    options=QFileDialog.DontUseNativeDialog)
+            except Exception:  # noqa: BLE001
+                path = ""
         if not path:
             return
         ok, reason = import_license_file(path)

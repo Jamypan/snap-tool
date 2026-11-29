@@ -12,6 +12,10 @@
 
 实现只用 ctypes 手写 vtable 调用，不引入 comtypes / pywin32，打包无额外依赖。
 主线程若被第三方库占成 MTA 公寓，会自动改到临时 STA 线程里弹窗，避免死锁。
+
+V53.4：同一套 COM 逻辑扩出 pick_file()，给「导入 license.dat」选文件用——
+Qt 原生文件对话框在该打包环境里会卡住界面（与 V52.2 保存位置同类问题），
+选文件也必须绕开。
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ import threading
 from ctypes import POINTER, byref, c_void_p, c_wchar_p
 from ctypes import wintypes
 
-__all__ = ["pick_folder", "available", "FolderPickerUnavailable"]
+__all__ = ["pick_folder", "pick_file", "available", "FolderPickerUnavailable"]
 
 
 class FolderPickerUnavailable(RuntimeError):
@@ -40,6 +44,7 @@ FOS_PICKFOLDERS = 0x00000020
 FOS_FORCEFILESYSTEM = 0x00000040
 FOS_NOCHANGEDIR = 0x00000008
 FOS_PATHMUSTEXIST = 0x00000800
+FOS_FILEMUSTEXIST = 0x00001000
 
 SIGDN_FILESYSPATH = 0x80058000
 
@@ -54,6 +59,15 @@ class GUID(ctypes.Structure):
         ("Data2", wintypes.WORD),
         ("Data3", wintypes.WORD),
         ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class COMDLG_FILTERSPEC(ctypes.Structure):
+    """IFileDialog::SetFileTypes 用的「类型名 + 通配符」结构。"""
+
+    _fields_ = [
+        ("pszName", c_wchar_p),
+        ("pszSpec", c_wchar_p),
     ]
 
 
@@ -111,8 +125,14 @@ def _shell_item(path: str) -> c_void_p | None:
     return item
 
 
-def _pick_blocking(title: str, initial: str | None, owner: int) -> str | None:
-    """在当前（STA）线程弹出原生选择文件夹窗口，取消返回 None。"""
+def _pick_blocking(title: str, initial: str | None, owner: int,
+                   folder: bool = True,
+                   filters: list[tuple[str, str]] | None = None) -> str | None:
+    """在当前（STA）线程弹出原生选择窗口，取消返回 None。
+
+    folder=True 选文件夹（FOS_PICKFOLDERS）；False 选文件（FOS_FILEMUSTEXIST）。
+    filters 为 [(类型名, 通配符), ...]，仅选文件时有效。
+    """
     clsid = _guid(_CLSID_FILE_OPEN_DIALOG)
     iid = _guid(_IID_FILE_OPEN_DIALOG)
     dialog = c_void_p()
@@ -123,29 +143,40 @@ def _pick_blocking(title: str, initial: str | None, owner: int) -> str | None:
             f"CoCreateInstance 失败：0x{hr & 0xFFFFFFFF:08X}")
 
     try:
-        # 只挑文件夹，且必须是真实存在的文件系统路径
+        # 只允许真实存在的文件系统路径；选文件夹与选文件的互斥标志分开给
+        wanted = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR
+        wanted |= FOS_PICKFOLDERS if folder else FOS_FILEMUSTEXIST
         options = wintypes.DWORD(0)
         get_options = _call(dialog, 10, ctypes.c_long, POINTER(wintypes.DWORD))
         if get_options(dialog, byref(options)) == 0:
             set_options = _call(dialog, 9, ctypes.c_long, wintypes.DWORD)
-            set_options(dialog, options.value | FOS_PICKFOLDERS
-                        | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
-                        | FOS_NOCHANGEDIR)
+            set_options(dialog, options.value | wanted)
         else:
             set_options = _call(dialog, 9, ctypes.c_long, wintypes.DWORD)
-            set_options(dialog, FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
-                        | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR)
+            set_options(dialog, wanted)
 
         if title:
             _call(dialog, 17, ctypes.c_long, c_wchar_p)(dialog, title)
 
-        if initial and os.path.isdir(initial):
-            item = _shell_item(initial)
-            if item:
-                try:
-                    _call(dialog, 12, ctypes.c_long, c_void_p)(dialog, item)
-                finally:
-                    _release(item)
+        # 文件类型下拉：license.dat (*.dat) / 所有文件
+        if not folder and filters:
+            specs = (COMDLG_FILTERSPEC * len(filters))(*[
+                COMDLG_FILTERSPEC(c_wchar_p(name), c_wchar_p(spec))
+                for name, spec in filters
+            ])
+            _call(dialog, 4, ctypes.c_long, wintypes.UINT,
+                  POINTER(COMDLG_FILTERSPEC))(dialog, len(filters), specs)
+            _call(dialog, 5, ctypes.c_long, wintypes.UINT)(dialog, 1)
+
+        if initial:
+            base = initial if os.path.isdir(initial) else os.path.dirname(initial)
+            if base and os.path.isdir(base):
+                item = _shell_item(base)
+                if item:
+                    try:
+                        _call(dialog, 12, ctypes.c_long, c_void_p)(dialog, item)
+                    finally:
+                        _release(item)
 
         hwnd = wintypes.HWND(int(owner or 0))
         hr = _call(dialog, 3, ctypes.c_long, wintypes.HWND)(dialog, hwnd)
@@ -172,6 +203,43 @@ def _pick_blocking(title: str, initial: str | None, owner: int) -> str | None:
             _release(result)
     finally:
         _release(dialog)
+
+
+def _run(title: str, initial: str | None, owner: int, folder: bool,
+         filters: list[tuple[str, str]] | None) -> str | None:
+    """统一处理 COM 套间：主线程 STA 就地弹窗，MTA 则换临时 STA 线程。"""
+    if not _IS_WIN:
+        raise FolderPickerUnavailable("仅支持 Windows")
+
+    hr = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
+    if hr in (0, 1):                     # S_OK / S_FALSE：当前线程是 STA
+        return _pick_blocking(title, initial, owner, folder, filters)
+    if hr != RPC_E_CHANGED_MODE:
+        raise FolderPickerUnavailable(f"CoInitializeEx 失败：0x{hr:08X}")
+
+    # 主线程已经是 MTA，原生 Shell 对话框会死锁：换一个干净的 STA 线程
+    box: dict[str, object] = {}
+    done = threading.Event()
+
+    def _worker() -> None:
+        try:
+            code = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
+            if code not in (0, 1):
+                raise FolderPickerUnavailable(
+                    f"STA 线程初始化失败：0x{code:08X}")
+            box["path"] = _pick_blocking(title, initial, 0, folder, filters)
+        except Exception as exc:         # noqa: BLE001
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=_worker, daemon=True,
+                     name="snaptool-file-picker").start()
+    while not done.wait(0.05):
+        pass
+    if "error" in box:
+        raise box["error"]               # type: ignore[misc]
+    return box.get("path")               # type: ignore[return-value]
 
 
 def available() -> bool:
@@ -204,35 +272,18 @@ def pick_folder(title: str, initial: str | None = None, owner: int = 0) -> str |
     :returns: 选中的绝对路径；用户取消返回 None。
     :raises FolderPickerUnavailable: 当前线程 / 环境用不了原生对话框。
     """
-    if not _IS_WIN:
-        raise FolderPickerUnavailable("仅支持 Windows")
+    return _run(title, initial, owner, folder=True, filters=None)
 
-    hr = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
-    if hr in (0, 1):                     # S_OK / S_FALSE：当前线程是 STA
-        return _pick_blocking(title, initial, owner)
-    if hr != RPC_E_CHANGED_MODE:
-        raise FolderPickerUnavailable(f"CoInitializeEx 失败：0x{hr:08X}")
 
-    # 主线程已经是 MTA，原生 Shell 对话框会死锁：换一个干净的 STA 线程
-    box: dict[str, object] = {}
-    done = threading.Event()
+def pick_file(title: str, initial: str | None = None, owner: int = 0,
+              filters: list[tuple[str, str]] | None = None) -> str | None:
+    """弹出 Windows 原生「打开文件」窗口（V53.4）。
 
-    def _worker() -> None:
-        try:
-            code = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
-            if code not in (0, 1):
-                raise FolderPickerUnavailable(
-                    f"STA 线程初始化失败：0x{code:08X}")
-            box["path"] = _pick_blocking(title, initial, 0)
-        except Exception as exc:         # noqa: BLE001
-            box["error"] = exc
-        finally:
-            done.set()
-
-    threading.Thread(target=_worker, daemon=True,
-                     name="snaptool-folder-picker").start()
-    while not done.wait(0.05):
-        pass
-    if "error" in box:
-        raise box["error"]               # type: ignore[misc]
-    return box.get("path")               # type: ignore[return-value]
+    :param title: 窗口标题。
+    :param initial: 初始目录或文件名，不存在则忽略。
+    :param owner: 归属窗口句柄，0 表示无归属。
+    :param filters: [(类型名, 通配符), ...]，例如 [("license.dat", "*.dat")]。
+    :returns: 选中的绝对路径；用户取消返回 None。
+    :raises FolderPickerUnavailable: 当前线程 / 环境用不了原生对话框。
+    """
+    return _run(title, initial, owner, folder=False, filters=filters)
