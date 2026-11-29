@@ -1401,8 +1401,10 @@ class App:
         # 普通截图：框选 / 窗口（悬停高亮单击）/ 全屏（自动选中整个虚拟屏幕）
         # 滚动长截图：固定走窗口探测，用客户区作为滚动区域（不含标题栏/边框）
         if record:
+            # v53.3：把录屏方式传给遮罩——"window" 进入窗口拾取态（悬停高亮、
+            # 单击即录），"rect" 保持拖动框选（松开即录）
             self.overlay.set_record_mode(
-                True, lambda p: self._pick_window(p, client=False)
+                True, lambda p: self._pick_window(p, client=False), mode=mode
             )
         elif long_mode:
             self.overlay.set_long_mode(

@@ -7418,7 +7418,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53.2", APP_VERSION == "V53.2", APP_VERSION)
+    record("AV1 版本号常量为 V53.3", APP_VERSION == "V53.3", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8273,6 +8273,46 @@ def test_v532_about_license_tabs() -> None:
                 and ok_put and back == mark)
         record("BF11 文本复制统一走 put_text 且可回读", bf11,
                f"写入={ok_put} 回读一致={back == mark}")
+
+        # BF12 v53.3 窗口录屏：set_record_mode(mode="window") 须进入 picking 态
+        editor_src = Path(Path(__file__).with_name("snapeditor.py")).read_text(
+            encoding="utf-8")
+        snap_src2 = app_src
+        from snapeditor import Overlay
+        ov = Overlay(QImage(200, 120, QImage.Format_RGB32), 1.0)
+        ov.resize(200, 120)
+        ov.set_record_mode(True, lambda p: QRect(10, 10, 80, 60), mode="window")
+        ok_win = (ov.record_mode and ov.capture_mode == "window"
+                  and ov._mode == "picking" and ov._window_picker is not None)
+        # 模拟单击拾取路径的判定分支：record_mode 下点击悬停窗口直接发信号
+        got: list[QRect] = []
+        ov.record_selected.connect(lambda r: got.append(QRect(r)))
+        ov._hover_rect = QRect(10, 10, 80, 60)
+        # 直接复用 keyPressEvent 的回车路径验证拾取→录制信号
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtCore import QEvent
+        ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.KeyboardModifier.NoModifier)
+        ov.keyPressEvent(ev)
+        ok_win = ok_win and len(got) == 1 and got[0] == QRect(10, 10, 80, 60)
+        # 框选录屏仍保持拖动态
+        ov2 = Overlay(QImage(200, 120, QImage.Format_RGB32), 1.0)
+        ov2.resize(200, 120)
+        ov2.set_record_mode(True, lambda p: QRect(10, 10, 80, 60), mode="rect")
+        ok_rect = (ov2.record_mode and ov2.capture_mode == "rect"
+                   and ov2._mode == "idle")
+        # 无 picker 的 window 录屏退回框选（兼容路径）
+        ov3 = Overlay(QImage(200, 120, QImage.Format_RGB32), 1.0)
+        ov3.resize(200, 120)
+        ov3.set_record_mode(True, None, mode="window")
+        ok_fb = (ov3.record_mode and ov3.capture_mode == "rect"
+                 and ov3._mode == "idle")
+        # snap.py 把录屏方式传进遮罩
+        ok_pass = ("mode=mode" in snap_src2
+                   and "set_record_mode(" in editor_src
+                   and 'mode: str = "rect"' in editor_src)
+        bf12 = ok_win and ok_rect and ok_fb and ok_pass
+        record("BF12 窗口录屏进入拾取态且框选不受影响", bf12,
+               f"窗口={ok_win} 框选={ok_rect} 退回={ok_fb} 传参={ok_pass}")
     finally:
         L.set_pro_override(True)
         if old_home is None:
