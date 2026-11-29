@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from i18n import LANG, t
+from clipboard_image import put_text
 from lic_gate import require_pro
 from ui_theme import (
     CREAM,
@@ -2097,7 +2098,7 @@ class OcrPanel(QWidget):
     def _copy_and_close(self, txt: str) -> None:
         if not txt or self._closing:
             return
-        QApplication.clipboard().setText(txt)
+        put_text(txt)  # V53.2 修订：带校验与 Win32 回退的文本复制
         self._closing = True
         self._title.setText(t("已复制到剪贴板 ✓"))
         # 短暂显示反馈后自动收起面板，回到正常截图状态
@@ -2496,7 +2497,7 @@ class OcrLayer(QWidget):
     def _copy(self, txt: str) -> None:
         if not txt or self._closing:
             return
-        QApplication.clipboard().setText(txt)
+        put_text(txt)  # V53.2 修订：带校验与 Win32 回退的文本复制
         self._copied()
 
     def _copied(self) -> None:

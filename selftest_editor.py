@@ -8253,6 +8253,26 @@ def test_v532_about_license_tabs() -> None:
                 and len(sub) == 8 and all(sub))
         record("BF10 面板与托盘仅保留关于入口", bf10,
                f"副标题语种={len(sub)}")
+
+        # BF11 文本复制走 put_text（Win32 CF_UNICODETEXT 优先 + 校验回退）
+        from clipboard_image import put_text as _put_text
+        lic_src = Path(Path(__file__).with_name("lic_ui.py")).read_text(
+            encoding="utf-8")
+        tool_src = Path(Path(__file__).with_name("license_tool_gui.py")).read_text(
+            encoding="utf-8")
+        from PySide6.QtWidgets import QApplication
+        mark = "SNAPTOOL-CLIP-BF11"
+        ok_put = _put_text(mark)
+        back = QApplication.clipboard().text()
+        bf11 = ("def put_text" in Path(
+                    Path(__file__).with_name("clipboard_image.py")).read_text(
+                    encoding="utf-8")
+                and "clipboard_image import put_text" in lic_src
+                and "put_text(code)" in lic_src
+                and "clipboard_image import put_text" in tool_src
+                and ok_put and back == mark)
+        record("BF11 文本复制统一走 put_text 且可回读", bf11,
+               f"写入={ok_put} 回读一致={back == mark}")
     finally:
         L.set_pro_override(True)
         if old_home is None:

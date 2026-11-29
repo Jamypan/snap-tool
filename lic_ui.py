@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from i18n import LANG, t
+from clipboard_image import put_text
 from license_core import (
     activate, daily_free_left, import_license_file, is_pro,
     machine_code,
@@ -233,10 +234,13 @@ class LicensePanel(QWidget):
 
     def _copy_machine(self) -> None:
         code = machine_code()
-        QApplication.clipboard().setText(code)
         self._code.setText(code)
-        self._result.setStyleSheet("color:#237a3b;")
-        self._result.setText(t("机器码已复制"))
+        if put_text(code):
+            self._result.setStyleSheet("color:#237a3b;")
+            self._result.setText(t("机器码已复制"))
+        else:
+            self._result.setStyleSheet("color:#b4481f;")
+            self._result.setText(t("复制失败，请手动选中机器码后 Ctrl+C"))
 
     def _open_buy(self) -> None:
         QDesktopServices.openUrl(QUrl(BUY_URL))
