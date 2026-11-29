@@ -641,10 +641,7 @@ class App:
         act_dir.triggered.connect(lambda _checked=False: self._open_save_dir())
         self.menu.addAction(act_dir)
         self._tray_actions["dir"] = act_dir
-        act_upgrade = QAction(t("授权与升级…"), self.menu)
-        act_upgrade.triggered.connect(lambda _checked=False: self.show_upgrade())
-        self.menu.addAction(act_upgrade)
-        self._tray_actions["upgrade"] = act_upgrade
+        # V53.2：托盘不再单列「授权与升级」，统一由「关于…」进入授权页
         self.menu.addSeparator()
         act_help = QAction(t("使用说明…"), self.menu)
         act_help.triggered.connect(lambda: self.show_help("help"))
@@ -784,7 +781,6 @@ class App:
             ("language", "语言…"), ("dir", "打开保存目录"),
             ("help", "使用说明…"), ("about", "关于…"), ("quit", "退出"),
             ("long_capture", "滚动长截图…"), ("record", "开始 / 停止录屏 (F9)"),
-            ("upgrade", "授权与升级…"),
         ):
             self._tray_actions[key].setText(t(text_key))
         for mode in CAPTURE_MODES:

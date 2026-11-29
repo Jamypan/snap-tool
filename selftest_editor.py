@@ -5927,7 +5927,7 @@ def test_v38_layout_redesign() -> None:
 
     # AJ1 v39：普通窗口、不再贴底悬浮
     # v47：移除「打开保存目录 / 默认截图模式 / 命令行参数」三行
-    # v53：新增「授权与升级」行，共 13 行
+    # v53.2：授权与升级并入「关于」，主面板共 12 行
     # v52：主窗口改为顶部 Tab + QStackedWidget，第 0 页截图、第 1 页录屏
     ok_aj1 = (
         not bool(mw.windowFlags() & Qt.FramelessWindowHint)
@@ -5937,7 +5937,7 @@ def test_v38_layout_redesign() -> None:
         and mw._stack.widget(1) is mw._record_panel
         and mw.current_tab() == "shot"
         and mw._panel.isVisible()
-        and len(mw._panel._rows) == 13
+        and len(mw._panel._rows) == 12
     )
     record("AJ1 主窗口=两列命令面板(普通窗口)", ok_aj1,
            f"central={type(mw.centralWidget()).__name__} rows={len(mw._panel._rows)}")
@@ -7214,17 +7214,17 @@ def test_v47_default_split_rows() -> None:
     record("AS3 高亮与选中态独占且一起移动", ok_as3,
            f"{hl}/{sel} -> {hl2}/{sel2}")
 
-    # AS4 左右两列各 6 行；滚动长截图不分栏，右侧只留箭头
+    # AS4 左列 6 行、右列 5 行；滚动长截图不分栏，右侧只留箭头
     left_keys = ("mode_rect", "mode_window", "mode_fullscreen", "long_capture",
                  "ocr", "pin_clipboard")
     right_keys = ("hotkey", "pin_hotkey", "language", "pen_smooth",
-                  "help_help", "upgrade", "about")
-    gone = [k for k in ("dir", "default_mode", "help_cli")
+                  "help_help", "about")
+    gone = [k for k in ("dir", "default_mode", "help_cli", "upgrade")
             if k in panel._rows]
     long_row = panel._rows["long_capture"]
     ok_as4 = (
         all(k in panel._rows for k in left_keys + right_keys)
-        and len(panel._rows) == 13 and not gone
+        and len(panel._rows) == 12 and not gone
         and long_row.picker() is None
         and not long_row.key_label.isHidden()
         and not long_row.key_label.pixmap().isNull()
@@ -7989,10 +7989,13 @@ def test_v53_license() -> None:
         ok_bd9 = "升级" in dlg.windowTitle() and dlg._input is not None
         record("BD9 升级窗口可构造", ok_bd9)
 
-        # BD10 主窗口命令面板有授权行
-        ok_bd10 = "授权与升级" in Path(
-            Path(__file__).with_name("snapui.py")).read_text(encoding="utf-8")
-        record("BD10 主窗口含授权入口", ok_bd10)
+        # BD10 授权入口已并入「关于」（V53.2）
+        ui_src = Path(Path(__file__).with_name("snapui.py")).read_text(
+            encoding="utf-8")
+        ok_bd10 = ('"upgrade", "key", "授权与升级"' not in ui_src
+                   and '"about", "smile", "关于"' in ui_src
+                   and "版本信息 · 授权与升级 · 联系邮箱" in ui_src)
+        record("BD10 授权入口并入关于行", ok_bd10)
     finally:
         L.set_pro_override(True)  # 还原，后续测试照常
         if old_home is None:
@@ -8237,6 +8240,19 @@ def test_v532_about_license_tabs() -> None:
         record("BF9 切换英文后 Tab 与状态条同步刷新", bf9,
                f"tabs={en_tabs} btn={dlg._status_btn.text()}")
         LANG.set_preference("zh_CN", persist=False)
+
+        # BF10 主面板 / 托盘都不再单列授权入口，只留「关于」
+        ui_src = Path(Path(__file__).with_name("snapui.py")).read_text(
+            encoding="utf-8")
+        app_src = Path(Path(__file__).with_name("snap.py")).read_text(
+            encoding="utf-8")
+        sub = D._ROWS.get("版本信息 · 授权与升级 · 联系邮箱", ())
+        bf10 = ('"upgrade", "key", "授权与升级"' not in ui_src
+                and 'act_upgrade' not in app_src
+                and '"_tray_actions["upgrade"]"' not in app_src
+                and len(sub) == 8 and all(sub))
+        record("BF10 面板与托盘仅保留关于入口", bf10,
+               f"副标题语种={len(sub)}")
     finally:
         L.set_pro_override(True)
         if old_home is None:
