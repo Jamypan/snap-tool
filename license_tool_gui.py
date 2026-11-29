@@ -18,7 +18,7 @@ import os
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -41,6 +41,7 @@ from license_core import (
     make_invite_code,
     parse_code,
 )
+from clipboard_image import put_text
 
 
 def _fmt_deadline(deadline: str) -> str:
@@ -97,7 +98,7 @@ class IssueTool(QWidget):
         b_refresh.clicked.connect(
             lambda: self._machine.setText(machine_code()))
         b_copy_m = QPushButton("复制")
-        b_copy_m.clicked.connect(lambda: self._copy(self._machine.text()))
+        b_copy_m.clicked.connect(lambda: self._copy(self._machine.text(), b_copy_m))
         g1.addWidget(self._machine, 0, 0, 1, 2)
         g1.addWidget(b_refresh, 0, 2)
         g1.addWidget(b_copy_m, 0, 3)
@@ -125,7 +126,7 @@ class IssueTool(QWidget):
         self._act_out.setReadOnly(True)
         self._act_out.setPlaceholderText("生成的激活码会显示在这里")
         b_copy_a = QPushButton("复制")
-        b_copy_a.clicked.connect(lambda: self._copy(self._act_out.text()))
+        b_copy_a.clicked.connect(lambda: self._copy(self._act_out.text(), b_copy_a))
         g2.addWidget(self._act_out, 1, 0, 1, 3)
         g2.addWidget(b_copy_a, 1, 3)
         self._act_msg = QLabel("")
@@ -152,7 +153,7 @@ class IssueTool(QWidget):
         self._inv_out.setReadOnly(True)
         self._inv_out.setPlaceholderText("生成的邀请码会显示在这里")
         b_copy_i = QPushButton("复制")
-        b_copy_i.clicked.connect(lambda: self._copy(self._inv_out.text()))
+        b_copy_i.clicked.connect(lambda: self._copy(self._inv_out.text(), b_copy_i))
         g3.addWidget(self._inv_out, 1, 0, 1, 3)
         g3.addWidget(b_copy_i, 1, 3)
         self._inv_msg = QLabel("")
@@ -186,9 +187,15 @@ class IssueTool(QWidget):
         root.addWidget(note)
 
     # ---------------------------------------------------------- 动作
-    def _copy(self, text: str) -> None:
-        if text:
-            QApplication.clipboard().setText(text)
+    def _copy(self, text: str, btn: QPushButton | None = None) -> None:
+        """写入系统剪贴板（带校验与 Win32 回退），并在按钮上短暂反馈。"""
+        if not text:
+            return
+        ok = put_text(text)
+        if btn is not None:
+            old = btn.text()
+            btn.setText("已复制 ✓" if ok else "复制失败")
+            QTimer.singleShot(1200, lambda: btn.setText(old) if btn else None)
 
     def _gen_activation(self) -> None:
         code = make_activation_code(self._act_in.text())
@@ -199,10 +206,13 @@ class IssueTool(QWidget):
             self._act_msg.setStyleSheet("")  # 触发样式重算
             return
         self._act_out.setText(code)
-        self._act_msg.setText("已生成并复制到剪贴板，发给用户即可。")
+        if put_text(code):
+            self._act_msg.setText("已生成并复制到剪贴板，发给用户即可。")
+        else:
+            self._act_msg.setText(
+                "已生成，但自动复制失败，请点右侧「复制」或手动复制。")
         self._act_msg.setObjectName("result")
         self._act_msg.setStyleSheet("")
-        self._copy(code)
         self._act_in.setFocus()
 
     def _gen_invite(self) -> None:
@@ -215,11 +225,14 @@ class IssueTool(QWidget):
             self._inv_msg.setStyleSheet("")
             return
         self._inv_out.setText(code)
-        self._inv_msg.setText(
-            f"有效期至 {_fmt_deadline(deadline)}，已复制到剪贴板。")
+        if put_text(code):
+            self._inv_msg.setText(
+                f"有效期至 {_fmt_deadline(deadline)}，已复制到剪贴板。")
+        else:
+            self._inv_msg.setText(
+                f"有效期至 {_fmt_deadline(deadline)}；自动复制失败，请手动复制。")
         self._inv_msg.setObjectName("result")
         self._inv_msg.setStyleSheet("")
-        self._copy(code)
 
     def _verify(self) -> None:
         kind, data = parse_code(self._ver_in.text())

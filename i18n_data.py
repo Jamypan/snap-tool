@@ -1892,6 +1892,16 @@ _ROWS.update({
         "Versionsinfo · Lizenz und Aktualisierung · Kontakt",
         "Información de versión · Licencia y actualización · Contacto",
     ),
+    "复制失败，请手动选中机器码后 Ctrl+C": (
+        "复制失败，请手动选中机器码后 Ctrl+C",
+        "複製失敗，請手動選取機器碼後 Ctrl+C",
+        "Copy failed — please select the machine ID and press Ctrl+C",
+        "コピーに失敗しました。マシンIDを選択して Ctrl+C を押してください",
+        "복사에 실패했습니다. 머신 ID를 선택한 후 Ctrl+C를 누르세요",
+        "Échec de la copie — sélectionnez l'identifiant machine puis Ctrl+C",
+        "Kopieren fehlgeschlagen – bitte Maschinen-ID markieren und Strg+C drücken",
+        "Error al copiar: seleccione el ID de máquina y pulse Ctrl+C",
+    ),
     "软件信息": (
         "软件信息", "軟體資訊", "Software Info",
         "ソフトウェア情報", "소프트웨어 정보",

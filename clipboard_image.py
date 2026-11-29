@@ -194,6 +194,116 @@ def _native_text_formats() -> list[int]:
     return found
 
 
+# ---------------------------------------------------------------- 写文本
+# V53.2 修订：部分环境下 Qt 的 clipboard().setText() 写不进系统剪贴板
+# （与 V52.6 图片写入是同类问题），复制机器码后粘贴仍是旧内容。
+# 这里提供与 put_image 同一套路的 put_text：Win32 CF_UNICODETEXT 优先、
+# 写完回读校验、失败重试，最后才回退 Qt，并把真实结果返回给调用方。
+
+
+def _native_put_text(text: str) -> bool:
+    """用 Win32 API 清空剪贴板并写入 CF_UNICODETEXT。"""
+    user32, kernel32 = _user32, _kernel32
+    if user32 is None or kernel32 is None:
+        return False
+    raw = text.encode("utf-16-le") + b"\x00\x00"
+    if not _open_clipboard(user32):
+        return False
+    hmem = None
+    try:
+        if not user32.EmptyClipboard():
+            return False
+        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+        if not hmem:
+            return False
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            hmem = None
+            return False
+        try:
+            ctypes.memmove(ptr, raw, len(raw))
+        finally:
+            kernel32.GlobalUnlock(hmem)
+        if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
+            kernel32.GlobalFree(hmem)
+            hmem = None
+            return False
+        hmem = None  # 成功后内存归系统所有
+        return True
+    finally:
+        if hmem is not None:
+            try:
+                kernel32.GlobalFree(hmem)
+            except Exception:  # noqa: BLE001
+                pass
+        user32.CloseClipboard()
+
+
+def _native_get_text() -> str | None:
+    """回读系统剪贴板里的 CF_UNICODETEXT；没有或读失败返回 None。"""
+    user32, kernel32 = _user32, _kernel32
+    if user32 is None or kernel32 is None:
+        return None
+    if not _open_clipboard(user32, tries=3):
+        return None
+    hmem = None
+    try:
+        hmem = user32.GetClipboardData(CF_UNICODETEXT)
+        if not hmem:
+            return None
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(hmem)
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        user32.CloseClipboard()
+
+
+def put_text(text: str) -> bool:
+    """把文本写入系统剪贴板，写完回读校验；成功返回 True。
+
+    顺序：Win32 CF_UNICODETEXT（重试 3 次）→ Qt setText 兜底。
+    两条路都失败时返回 False，调用方应如实提示用户手动复制。
+    """
+    if not text:
+        return False
+
+    # 离屏自测没有真实系统剪贴板，直接走 Qt 兜底
+    use_native = sys.platform == "win32"
+    try:
+        app = QApplication.instance()
+        if app is not None and app.platformName() == "offscreen":
+            use_native = False
+    except Exception:  # noqa: BLE001
+        pass
+
+    if use_native:
+        for _ in range(3):
+            try:
+                if _native_put_text(text):
+                    back = _native_get_text()
+                    if back is not None and back == text:
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.04)
+
+    # 原生路径不可用时的兜底：Qt 自身写入，并回读确认
+    try:
+        clip = QApplication.clipboard()
+        clip.clear()
+        clip.setText(text)
+        return clip.text() == text
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def put_image(img: QImage) -> bool:
     """把图片写入系统剪贴板并替换掉原有文本；成功返回 True。"""
     if img is None or img.isNull():
