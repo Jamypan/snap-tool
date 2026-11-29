@@ -7418,7 +7418,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53", APP_VERSION == "V53", APP_VERSION)
+    record("AV1 版本号常量为 V53.1", APP_VERSION == "V53.1", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -7971,12 +7971,14 @@ def test_v53_license() -> None:
         ok_bd7 = L.import_license_file(str(bad_file))[1] == "invalid_code"
         record("BD7 篡改文件导入被拒", ok_bd7)
 
-        # BD8 未授权时 require_pro 弹窗并拦截；已授权放行
+        # BD8 未授权时每日免费 n 次，用完弹窗拦截；已授权放行
         L.set_pro_override(False)
         import lic_gate
         lic_gate._dialog = None
-        ok_bd8 = lic_gate.require_pro() is False
-        record("BD8 未授权闸门拦截", ok_bd8)
+        limit = L.DAILY_FREE_USES
+        allowed = [lic_gate.require_pro() for _ in range(limit)]
+        ok_bd8 = all(allowed) and lic_gate.require_pro() is False
+        record("BD8 未授权每日免费 n 次后拦截", ok_bd8, f"n={limit}")
         L.set_pro_override(True)
         ok_bd8b = lic_gate.require_pro() is True
         record("BD8b 已授权闸门放行", ok_bd8b)
@@ -7993,6 +7995,108 @@ def test_v53_license() -> None:
         record("BD10 主窗口含授权入口", ok_bd10)
     finally:
         L.set_pro_override(True)  # 还原，后续测试照常
+        if old_home is None:
+            os.environ.pop("SNAPTOOL_HOME", None)
+        else:
+            os.environ["SNAPTOOL_HOME"] = old_home
+
+
+def test_v531_invite_and_daily_free() -> None:
+    """Stage BE：V53.1 邀请码截止 2027 + 录屏进高级功能 + 每日免费次数。"""
+    import json
+    import tempfile
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    import i18n_data as D
+    import lic_gate
+    import lic_ui
+    import license_core as L
+
+    print("\n--- Stage BE: V53.1 邀请码 / 每日免费 / 录屏 ---")
+
+    old_home = os.environ.get("SNAPTOOL_HOME")
+    td = tempfile.mkdtemp()
+    os.environ["SNAPTOOL_HOME"] = td
+    try:
+        L._MACHINE_DIGEST = "0123456789abcdef"
+        L.set_pro_override(None)
+
+        # BE1 默认截止时间
+        ok_be1 = L.INVITE_DEADLINE == "20271129105959"
+        record("BE1 邀请码默认截止为 2027-11-29 10:59:59", ok_be1,
+               L.INVITE_DEADLINE)
+
+        # BE2 默认邀请码可解析且未过期
+        code = L.make_invite_code()
+        kind, data = L.parse_code(code)
+        ok_be2 = (kind == "INV"
+                  and data.get("deadline") == L.INVITE_DEADLINE
+                  and not L._deadline_passed(data["deadline"]))
+        record("BE2 默认邀请码有效未过期", ok_be2, code)
+
+        # BE3 每日免费次数：全局共享，用完拦截
+        L.set_pro_override(False)
+        lic_gate._dialog = None
+        n = L.DAILY_FREE_USES
+        seq = [lic_gate.require_pro() for _ in range(n + 1)]
+        ok_be3 = all(seq[:n]) and seq[n] is False
+        record("BE3 每日 n 次后拦截", ok_be3, f"n={n}")
+
+        # BE4 跨日清零
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        p = L.usage_path()
+        rec = {"date": yesterday, "count": n,
+               "sig": L._sign("USAGE." + yesterday + "|" + str(n))}
+        p.write_text(json.dumps(rec), encoding="utf-8")
+        lic_gate._dialog = None
+        ok_be4 = lic_gate.require_pro() is True
+        record("BE4 跨日自动清零", ok_be4)
+
+        # BE5 篡改 usage.json 视为无效，重新放行
+        today = datetime.now().strftime("%Y-%m-%d")
+        p.write_text(json.dumps({
+            "date": today, "count": n, "sig": "0" * 16}), encoding="utf-8")
+        lic_gate._dialog = None
+        ok_be5 = lic_gate.require_pro() is True
+        record("BE5 篡改计数文件不生效", ok_be5)
+
+        # BE6 已授权不消耗次数
+        p.unlink(missing_ok=True)
+        L.set_pro_override(True)
+        before = L.daily_free_left()
+        ok_call = True
+        for _ in range(n + 2):
+            ok_call = lic_gate.require_pro() and ok_call
+        after = L.daily_free_left()
+        ok_be6 = ok_call and before == after == n
+        record("BE6 已授权跳过计数", ok_be6, f"{before}->{after}")
+
+        # BE7 录屏已接入闸门 + PRO_FEATURES 含录屏
+        snap_src = Path(Path(__file__).with_name("snap.py")).read_text(
+            encoding="utf-8")
+        start_record = snap_src.split(
+            "    def start_record(self, mode=None)", 1)[1].split(
+            "\n    def ", 1)[0]
+        ok_be7 = ("require_pro(" in start_record
+                  and "录屏" in lic_ui.PRO_FEATURES)
+        record("BE7 录屏已列入高级功能闸门", ok_be7)
+
+        # BE8 8 语言文案同步
+        bad = [k for k, row in D._ROWS.items()
+               if len(row) != 8 or not all(row)]
+        helper = D._ROWS.get("授权说明", ())
+        marks = ("录屏", "錄影", "recording", "録画", "녹화",
+                 "enregistrement", "aufnahme", "grabación")
+        ok_be8 = (not bad
+                  and all(any(m in s.lower() for m in marks) for s in helper)
+                  and all("{n}" in s for s in
+                          D._ROWS.get("今日还可免费使用 {n} 次", ())))
+        record("BE8 八语言文案含录屏与免费次数", ok_be8,
+               f"异常词条={bad[:3]}")
+    finally:
+        L.set_pro_override(True)
+        lic_gate._dialog = None
         if old_home is None:
             os.environ.pop("SNAPTOOL_HOME", None)
         else:
@@ -8070,6 +8174,7 @@ if __name__ == "__main__":
     test_v526_clipboard_copy()
     test_v526_clipboard_native_ptr()
     test_v53_license()
+    test_v531_invite_and_daily_free()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

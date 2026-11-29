@@ -461,7 +461,9 @@ class RecordPanel(QWidget):
         """V52.1：录屏热键改键后刷新行尾与开始按钮提示。"""
         self._hotkey_label = label
         self._rows["hotkey"].set_texts(t("录屏热键"), t("点击修改，立即生效"), label)
-        self._btn_start.setText(t("开始录屏") + "   " + label)
+        # V53.1：录屏列入高级功能，按钮上标 PRO
+        self._btn_start.setText(t("开始录屏") + "   " + label + "  · PRO")
+        self._btn_start.setToolTip(t("PRO 高级功能"))
 
     def hotkey_label(self) -> str:
         return getattr(self, "_hotkey_label", "F9")

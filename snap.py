@@ -1126,6 +1126,9 @@ class App:
         """启动录屏。mode 为 None 时用录屏页的默认方式。"""
         if self.recorder.recording or self.overlay is not None or self.busy is not None:
             return
+        # V53.1：录屏列入高级功能；只对“启动”加闸门，暂停/停止不受影响
+        if not require_pro(getattr(self, "main_window", None)):
+            return
         if not isinstance(mode, str) or mode not in CAPTURE_MODES:
             panel = self.main_window.record_panel()
             mode = panel.rec_mode() if panel is not None else "rect"

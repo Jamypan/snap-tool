@@ -7,6 +7,7 @@
 2. 激活码绑定机器码：ST-PERM-<机器码短哈希>-<签名>，一机一码。
 3. 邀请码不绑机器：ST-INV-<到期时间>-<签名>，任何机器可用，但必须在
    到期时间之前兑换；兑换成功后写入本机 license.dat，等同永久授权。
+   默认截止 2027-11-29 10:59:59，调试可用 SNAPTOOL_INVITE_DEADLINE 覆盖。
 4. 授权状态存 %APPDATA%/SnapTool/license.dat（或 SNAPTOOL_HOME/license.dat），
    带 HMAC 签名，防手改。
 5. 验签只用标准库 hmac/hashlib，不联网、不扣款、不依赖第三方包。
@@ -29,8 +30,20 @@ from pathlib import Path
 # 签发/验签共用密钥。签发工具 license_tool.py 必须保管好，不要随 exe 发出去。
 _SECRET = b"SnapTool-Offline-License-V53-20261128-DoNotShare"
 
-# 邀请码默认截止时间（用户指定：11/28/2026 晚上最晚时间）
-INVITE_DEADLINE = "20261128235959"
+# 邀请码默认截止时间（用户指定：2027-11-29 10:59:59）
+# 调试期可用环境变量覆盖；正式发布时可去掉 os.environ 覆盖，只留常量。
+INVITE_DEADLINE = os.environ.get("SNAPTOOL_INVITE_DEADLINE", "20271129105959")
+if not re.fullmatch(r"\d{14}", INVITE_DEADLINE or ""):
+    INVITE_DEADLINE = "20271129105959"
+
+# 未授权时每天可免费使用高级功能的次数（全局共享，跨日清零）。
+# 调试期可用环境变量覆盖；后期改成常量即可。
+DAILY_FREE_USES = 3
+try:
+    DAILY_FREE_USES = max(0, int(
+        os.environ.get("SNAPTOOL_DAILY_FREE_USES", str(DAILY_FREE_USES))))
+except (TypeError, ValueError):
+    pass
 
 CODE_PREFIX = "ST-"
 LICENSE_VERSION = 1
@@ -271,3 +284,68 @@ def export_license_file(path: str) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+# ---------------------------------------------------------------- 每日免费次数
+def usage_path() -> Path:
+    """每日免费次数的记录文件（与 license.dat 同目录）。"""
+    return config_dir() / "usage.json"
+
+
+def _usage_text(record: dict) -> str:
+    core = "|".join(str(record.get(k, "")) for k in ("date", "count"))
+    data = dict(record)
+    data["sig"] = _sign("USAGE." + core)
+    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def load_usage() -> dict | None:
+    """读取当日计数；跨日自动清零。文件损坏/签名不符返回 None。"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    try:
+        data = json.loads(usage_path().read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        core = "|".join(str(data.get(k, "")) for k in ("date", "count"))
+        if not _verify("USAGE." + core, str(data.get("sig", ""))):
+            return None
+        if str(data.get("date")) != today:
+            return {"date": today, "count": 0}
+        return {"date": today, "count": max(0, int(data.get("count", 0)))}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def save_usage(record: dict) -> bool:
+    try:
+        path = usage_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(_usage_text(record), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def daily_free_left() -> int:
+    """当日剩余免费次数（已授权也返回上限，便于界面显示）。"""
+    if DAILY_FREE_USES <= 0:
+        return 0
+    rec = load_usage()
+    used = int(rec.get("count", 0)) if rec else 0
+    return max(0, DAILY_FREE_USES - used)
+
+
+def consume_free_use() -> tuple[bool, int]:
+    """消耗一次当日免费额度；返回 (是否放行, 剩余次数)。"""
+    if DAILY_FREE_USES <= 0:
+        return False, 0
+    rec = load_usage() or {
+        "date": datetime.now().strftime("%Y-%m-%d"), "count": 0}
+    used = int(rec.get("count", 0))
+    if used >= DAILY_FREE_USES:
+        return False, 0
+    rec["count"] = used + 1
+    save_usage(rec)
+    return True, max(0, DAILY_FREE_USES - rec["count"])

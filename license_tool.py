@@ -11,7 +11,8 @@
       按用户的机器码生成永久激活码，发回给用户。
 
   python license_tool.py invite
-      生成邀请码，有效期截止 2026-11-28 23:59:59（INVITE_DEADLINE）。
+      生成邀请码，有效期截止 2027-11-29 10:59:59（INVITE_DEADLINE）。
+      调试可设环境变量 SNAPTOOL_INVITE_DEADLINE=YYYYMMDDHHMMSS 覆盖默认值。
 
   python license_tool.py verify ST-....
       校验一串码是否有效（含签名、到期检查）。

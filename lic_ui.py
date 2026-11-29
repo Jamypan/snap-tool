@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """升级窗口（V53）：待激活 / 激活成功两态。
 
-基础功能一直免费；6 项高级功能未授权时点「立即升级」弹出本窗口。
+基础功能一直免费；7 项高级功能未授权时每天有少量免费次数，用完点「立即升级」弹出本窗口。
 流程：复制机器码 → 购买页面下单拿激活码（或用邀请码）→ 粘贴 → 本地验签解锁。
 不联网、不扣款；机器码只在打开本窗口时才采集硬件信息。
 """
@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
 
 from i18n import LANG, t
 from license_core import (
-    activate, import_license_file, is_pro, license_status,
-    machine_code,
+    activate, daily_free_left, import_license_file, is_pro,
+    license_status, machine_code,
 )
 
 # 购买页面占位，页面上线后改这里即可
@@ -29,7 +29,7 @@ BUY_URL = "https://example.com/buy"
 
 PRO_FEATURES = (
     "滚动长截图", "OCR 取字", "旋转 / 镜像",
-    "端点箭头", "透明色与填充透明度", "画布视图放缩",
+    "端点箭头", "透明色与填充透明度", "画布视图放缩", "录屏",
 )
 
 
@@ -130,11 +130,13 @@ class UpgradeDialog(QDialog):
 
     def _refresh_state(self) -> None:
         pro = is_pro()
-        self._status.setText(
-            t("已解锁专业版 · 永久授权 · 无需联网")
-            if pro else
-            t("专业版未激活 · 6 项高级功能已锁定，基础功能不受影响")
-        )
+        if pro:
+            self._status.setText(t("已解锁专业版 · 永久授权 · 无需联网"))
+        else:
+            self._status.setText(
+                t("专业版未激活 · 7 项高级功能已锁定，基础功能不受影响")
+                + " · " + t("今日还可免费使用 {n} 次", n=daily_free_left())
+            )
         self._input.setEnabled(not pro)
         for w in self.findChildren(QPushButton):
             if w.objectName() in ("gold", "ghost") and w.text() in (
