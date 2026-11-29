@@ -389,6 +389,7 @@ OCR 默认走 **RapidOCR**（PP-OCR 模型的 ONNX 版，由 ONNX Runtime 推理
 | `lic_ui.py` | 授权界面：`LicensePanel`（嵌入关于窗口的授权页）+ 旧版 `UpgradeDialog` 兼容壳 |
 | `lic_gate.py` | 7 项高级功能的统一闸门：已授权放行 / 当日免费次数 / 超限打开关于窗授权页 |
 | `license_tool.py` | 离线签发工具：`machine` / `activate` / `invite` / `verify` 四个命令 |
+| `license_tool_gui.py` | 签发工具图形界面版：机器码 / 生成激活码 / 生成邀请码 / 校验，可打包为独立 `LicenseTool.exe`（`--smoke` 无窗口自检） |
 | `clipboard_image.py` | 剪贴板写图：Win32 CF_DIB 覆盖旧文本、写完回读校验、失败回退 Qt |
 | `snapeditor.py` | 遮罩层（三种截图模式、选区与「确定 / 取消」）、工具条、逐行取字层 `OcrLayer`；Shape/draw_shape（含画笔 / 直线端点箭头）、样式面板等原语供窗口编辑器复用 |
 | `snapback.py` | 后端：捕获、窗口枚举探测（含客户区）、`ScrollControl` 交互控制、滚动长截图拼接、OCR |
