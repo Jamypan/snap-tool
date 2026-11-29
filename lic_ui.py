@@ -1,27 +1,25 @@
 # -*- coding: utf-8 -*-
-"""升级窗口（V53）：待激活 / 激活成功两态。
+"""授权界面（V53.2）：LicensePanel 可嵌入「关于」窗口，UpgradeDialog 为兼容壳。
 
-基础功能一直免费；7 项高级功能未授权时每天有少量免费次数，用完点「立即升级」弹出本窗口。
+基础功能一直免费；7 项高级功能未授权时每天有少量免费次数，用完才提示升级。
 流程：复制机器码 → 购买页面下单拿激活码（或用邀请码）→ 粘贴 → 本地验签解锁。
-不联网、不扣款；机器码只在打开本窗口时才采集硬件信息。
+V53.2 起不再有独立升级弹窗：主程序统一打开「关于」窗口的「授权与升级」Tab；
+UpgradeDialog 只保留给旧调用方 / 自测使用，不再作为程序入口。
+不联网、不扣款；机器码只在面板真正显示时才采集硬件信息。
 """
 from __future__ import annotations
 
-import os
-import sys
-from pathlib import Path
-
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QApplication, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from i18n import LANG, t
 from license_core import (
     activate, daily_free_left, import_license_file, is_pro,
-    license_status, machine_code,
+    machine_code,
 )
 
 # 购买页面占位，页面上线后改这里即可
@@ -32,119 +30,212 @@ PRO_FEATURES = (
     "端点箭头", "透明色与填充透明度", "画布视图放缩", "录屏",
 )
 
+PANEL_QSS = """
+QWidget#licensePanel { background:#ffffff; }
+QLabel#secTitle { font-size:12.5px; font-weight:700; color:#333338; }
+QWidget#featBox { background:#fbfaf7; border:1px solid #eeeae2; border-radius:8px; }
+QLabel#featItem { font-size:12px; color:#5c5c62; }
+QLabel#stepNum { background:#1c1c1e; color:#ffffff; border-radius:10px;
+ font-size:11px; font-weight:700; }
+QLabel#stepTitle { font-size:12.5px; font-weight:700; color:#1c1c1e; }
+QLabel#machineBox { background:#fbfaf7; border:1px solid #e9e4dc; border-radius:7px;
+ font-family:Consolas,monospace; font-size:12.5px; color:#3a3a3e;
+ padding:6px 10px; }
+QLabel#tip { font-size:10.5px; color:#a39a90; }
+QPushButton#dark { background:#1c1c1e; color:#ffffff; border:none;
+ border-radius:6px; padding:5px 11px; font-size:11px; }
+QPushButton#dark:hover { background:#333333; }
+QPushButton#ghost { background:#f1efe8; color:#3a3a3e; border:none;
+ border-radius:7px; padding:8px 14px; font-size:12px; }
+QPushButton#ghost:hover { background:#e8e5dc; }
+QPushButton#gold { background:#e8a33d; color:#2a1e08; border:none; font-weight:700;
+ border-radius:7px; padding:8px 14px; font-size:12px; }
+QPushButton#gold:hover { background:#d99426; }
+QLineEdit { border:1px solid #d9d4cc; border-radius:7px; padding:8px 11px;
+ background:#fcfbf9; font-size:12px; }
+QLabel#result { font-size:11.5px; }
+"""
 
-class UpgradeDialog(QDialog):
-    """授权窗口：显示机器码，接受激活码 / 邀请码 / license.dat 导入。"""
+
+class LicensePanel(QWidget):
+    """授权页：7 项功能清单 + 三步激活（未激活）/ 绑定机器码（已激活）。"""
+
+    license_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(t("升级到专业版"))
-        self.setModal(True)
-        self.setMinimumWidth(480)
-        self.setStyleSheet(
-            "QDialog { background:#ffffff; }"
-            "QLabel { color:#1c1c1e; }"
-            "QLineEdit { border:1px solid #d9d4cc; border-radius:8px;"
-            " padding:7px 10px; background:#fcfbf9; }"
-            "QPushButton { border-radius:8px; padding:6px 12px; }"
-            "QPushButton#gold { background:#e8a33d; color:#1c1c1e; font-weight:700;"
-            " border:none; }"
-            "QPushButton#gold:hover { background:#d99426; }"
-            "QPushButton#dark { background:#1c1c1e; color:#ffffff; border:none; }"
-            "QPushButton#dark:hover { background:#333333; }"
-            "QPushButton#ghost { background:#f1efe8; color:#6b6660; border:none; }"
-        )
+        self.setObjectName("licensePanel")
+        self.setStyleSheet(PANEL_QSS)
         self._build_ui()
         LANG.changed.connect(self.retranslate_ui)
         self._refresh_state()
 
     def showEvent(self, event) -> None:  # noqa: N802
-        """真正显示时才采集机器码（构造/自测阶段碰硬件）。"""
+        """真正显示时才采集机器码（构造/自测阶段不碰硬件）。"""
         super().showEvent(event)
         self._code.setText(machine_code())
+        self._bound.setText(t("绑定机器码：{code}", code=machine_code()))
+        self._refresh_state()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
-        title = QLabel(t("升级到专业版"))
-        title.setStyleSheet("font-size:16px; font-weight:700;")
-        root.addWidget(title)
+        self._sec = QLabel(t("专业版包含 7 项高级功能"))
+        self._sec.setObjectName("secTitle")
+        root.addWidget(self._sec)
 
-        self._status = QLabel("")
-        self._status.setWordWrap(True)
-        self._status.setStyleSheet(
-            "background:#f1efe8; border-radius:8px; padding:8px 10px;"
-            " color:#6b6660; font-size:11px;")
-        root.addWidget(self._status)
+        feat = QWidget()
+        feat.setObjectName("featBox")
+        grid = QGridLayout(feat)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(7)
+        self._feat_labels: list[QLabel] = []
+        for i, name in enumerate(PRO_FEATURES):
+            lab = QLabel("🔒 " + t(name))
+            lab.setObjectName("featItem")
+            grid.addWidget(lab, i // 2, i % 2)
+            self._feat_labels.append(lab)
+        root.addWidget(feat)
 
-        # 1. 机器码
-        root.addWidget(QLabel(t("1. 复制机器码")))
-        row = QHBoxLayout()
+        # ---- 未激活：三步流程 ----
+        self._free_steps = QWidget()
+        fs = QVBoxLayout(self._free_steps)
+        fs.setContentsMargins(0, 0, 0, 0)
+        fs.setSpacing(12)
+
+        s1 = QHBoxLayout()
+        s1.setSpacing(10)
+        n1 = QLabel("1")
+        n1.setObjectName("stepNum")
+        n1.setFixedSize(19, 19)
+        n1.setAlignment(Qt.AlignCenter)
+        s1.addWidget(n1, 0, Qt.AlignTop)
+        c1 = QVBoxLayout()
+        c1.setSpacing(5)
+        h1 = QLabel(t("1. 复制机器码"))
+        h1.setObjectName("stepTitle")
+        c1.addWidget(h1)
+        r1 = QHBoxLayout()
         self._code = QLabel("")
+        self._code.setObjectName("machineBox")
         self._code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self._code.setStyleSheet(
-            "background:#fbfaf7; border:1px solid #e9e4dc; border-radius:8px;"
-            " padding:7px 10px; font-family:Consolas,monospace; font-size:13px;")
-        row.addWidget(self._code, 1)
+        r1.addWidget(self._code, 1)
         copy_b = QPushButton(t("复制"))
         copy_b.setObjectName("dark")
         copy_b.clicked.connect(self._copy_machine)
-        row.addWidget(copy_b)
-        root.addLayout(row)
+        r1.addWidget(copy_b)
+        c1.addLayout(r1)
         hint = QLabel(t("机器码只在本机生成，不联网、不上传。"))
-        hint.setStyleSheet("color:#a39a90; font-size:10px;")
-        root.addWidget(hint)
+        hint.setObjectName("tip")
+        c1.addWidget(hint)
+        s1.addLayout(c1, 1)
+        fs.addLayout(s1)
 
-        # 2. 购买页面
-        root.addWidget(QLabel(t("2. 打开购买页面下单")))
+        s2 = QHBoxLayout()
+        s2.setSpacing(10)
+        n2 = QLabel("2")
+        n2.setObjectName("stepNum")
+        n2.setFixedSize(19, 19)
+        n2.setAlignment(Qt.AlignCenter)
+        s2.addWidget(n2, 0, Qt.AlignTop)
+        c2 = QVBoxLayout()
+        c2.setSpacing(6)
+        h2 = QLabel(t("2. 打开购买页面下单"))
+        h2.setObjectName("stepTitle")
+        c2.addWidget(h2)
         buy = QPushButton(t("前往购买页面") + "  →")
         buy.setObjectName("ghost")
         buy.clicked.connect(self._open_buy)
-        root.addWidget(buy)
+        c2.addWidget(buy)
+        s2.addLayout(c2, 1)
+        fs.addLayout(s2)
 
-        # 3. 激活码 / 邀请码
-        root.addWidget(QLabel(t("3. 输入激活码或邀请码")))
+        s3 = QHBoxLayout()
+        s3.setSpacing(10)
+        n3 = QLabel("3")
+        n3.setObjectName("stepNum")
+        n3.setFixedSize(19, 19)
+        n3.setAlignment(Qt.AlignCenter)
+        s3.addWidget(n3, 0, Qt.AlignTop)
+        c3 = QVBoxLayout()
+        c3.setSpacing(6)
+        h3 = QLabel(t("3. 输入激活码或邀请码"))
+        h3.setObjectName("stepTitle")
+        c3.addWidget(h3)
         self._input = QLineEdit()
         self._input.setPlaceholderText(t("在这里粘贴激活码或邀请码…"))
-        root.addWidget(self._input)
-        row2 = QHBoxLayout()
-        imp = QPushButton(t("导入 license.dat"))
-        imp.setObjectName("ghost")
-        imp.clicked.connect(self._import_file)
-        row2.addWidget(imp)
-        unlock = QPushButton(t("立即解锁"))
-        unlock.setObjectName("gold")
-        unlock.clicked.connect(self._unlock)
-        row2.addWidget(unlock, 1)
-        root.addLayout(row2)
+        c3.addWidget(self._input)
+        row = QHBoxLayout()
+        self._import_b = QPushButton(t("导入 license.dat"))
+        self._import_b.setObjectName("ghost")
+        self._import_b.clicked.connect(self._import_file)
+        row.addWidget(self._import_b)
+        self._unlock_b = QPushButton(t("立即解锁"))
+        self._unlock_b.setObjectName("gold")
+        self._unlock_b.clicked.connect(self._unlock)
+        row.addWidget(self._unlock_b, 1)
+        c3.addLayout(row)
+        s3.addLayout(c3, 1)
+        fs.addLayout(s3)
+        root.addWidget(self._free_steps)
+
+        # ---- 已激活：原地替换成绑定信息 ----
+        self._pro_step = QWidget()
+        ps = QHBoxLayout(self._pro_step)
+        ps.setContentsMargins(0, 0, 0, 0)
+        ps.setSpacing(10)
+        ok_mark = QLabel("✓")
+        ok_mark.setObjectName("stepNum")
+        ok_mark.setFixedSize(19, 19)
+        ok_mark.setAlignment(Qt.AlignCenter)
+        ps.addWidget(ok_mark, 0, Qt.AlignTop)
+        pc = QVBoxLayout()
+        pc.setSpacing(5)
+        self._pro_title = QLabel(t("激活成功，专业版已解锁"))
+        self._pro_title.setObjectName("stepTitle")
+        pc.addWidget(self._pro_title)
+        self._bound = QLabel("")
+        self._bound.setObjectName("machineBox")
+        self._bound.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        pc.addWidget(self._bound)
+        tip = QLabel(t("永久授权 · 一机一码 · 本机重装不限次数 · 基础功能一直免费"))
+        tip.setObjectName("tip")
+        tip.setWordWrap(True)
+        pc.addWidget(tip)
+        ps.addLayout(pc, 1)
+        root.addWidget(self._pro_step)
 
         self._result = QLabel("")
+        self._result.setObjectName("result")
         self._result.setWordWrap(True)
         root.addWidget(self._result)
-
-        note = QLabel(t("永久授权 · 一机一码 · 本机重装不限次数 · 基础功能一直免费"))
-        note.setStyleSheet("color:#a39a90; font-size:10px;")
-        root.addWidget(note)
+        root.addStretch(1)
 
     def _refresh_state(self) -> None:
         pro = is_pro()
-        if pro:
-            self._status.setText(t("已解锁专业版 · 永久授权 · 无需联网"))
-        else:
-            self._status.setText(
-                t("专业版未激活 · 7 项高级功能已锁定，基础功能不受影响")
-                + " · " + t("今日还可免费使用 {n} 次", n=daily_free_left())
-            )
+        self._sec.setText(
+            t("专业版功能 · 已全部解锁") if pro
+            else t("专业版包含 7 项高级功能"))
+        for lab, name in zip(self._feat_labels, PRO_FEATURES):
+            lab.setText(("✓ " if pro else "🔒 ") + t(name))
+            lab.setStyleSheet(
+                "color:#e8a33d;" if pro else "color:#c2bcb2;")
+        self._free_steps.setVisible(not pro)
+        self._pro_step.setVisible(pro)
         self._input.setEnabled(not pro)
-        for w in self.findChildren(QPushButton):
-            if w.objectName() in ("gold", "ghost") and w.text() in (
-                t("立即解锁"), t("导入 license.dat")):
-                w.setEnabled(not pro)
+
+    def refresh_state(self) -> None:
+        """供外层「关于」窗口在每次打开时刷新（免费次数等）。"""
+        self._refresh_state()
 
     def _copy_machine(self) -> None:
-        QApplication.clipboard().setText(machine_code())
+        code = machine_code()
+        QApplication.clipboard().setText(code)
+        self._code.setText(code)
+        self._result.setStyleSheet("color:#237a3b;")
         self._result.setText(t("机器码已复制"))
 
     def _open_buy(self) -> None:
@@ -161,6 +252,7 @@ class UpgradeDialog(QDialog):
     def _unlock(self) -> None:
         code = self._input.text().strip()
         if not code:
+            self._result.setStyleSheet("color:#b4481f;")
             self._result.setText(t("请先输入激活码或邀请码"))
             return
         ok, reason = activate(code)
@@ -168,8 +260,10 @@ class UpgradeDialog(QDialog):
 
     def _finish(self, ok: bool, reason: str) -> None:
         if ok:
+            self._result.setStyleSheet("color:#237a3b;")
             self._result.setText(t("激活成功，专业版已解锁"))
             self._refresh_state()
+            self.license_changed.emit()
             return
         msgs = {
             "machine_mismatch": t("激活码与本机机器码不匹配"),
@@ -177,8 +271,50 @@ class UpgradeDialog(QDialog):
             "invalid_code": t("激活码无效，请检查后重试"),
             "save_failed": t("保存授权失败，请检查配置目录权限"),
         }
+        self._result.setStyleSheet("color:#b4481f;")
         self._result.setText(msgs.get(reason, t("激活失败，请重试")))
 
     def retranslate_ui(self, _code: str = "") -> None:
+        self._sec.setText(
+            t("专业版功能 · 已全部解锁") if is_pro()
+            else t("专业版包含 7 项高级功能"))
+        for lab, name in zip(self._feat_labels, PRO_FEATURES):
+            lab.setText(("✓ " if is_pro() else "🔒 ") + t(name))
+        self._input.setPlaceholderText(t("在这里粘贴激活码或邀请码…"))
+        self._import_b.setText(t("导入 license.dat"))
+        self._unlock_b.setText(t("立即解锁"))
+        self._pro_title.setText(t("激活成功，专业版已解锁"))
+
+
+class UpgradeDialog(QDialog):
+    """旧版独立升级窗的兼容壳（V53.2 起程序入口不再使用它）。
+
+    保留类名、窗口标题与 _input 属性，旧脚本 / 自测仍可构造；
+    实际界面复用 LicensePanel，授权逻辑完全一致。
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
         self.setWindowTitle(t("升级到专业版"))
-        self._refresh_state()
+        self.setModal(True)
+        self.setMinimumWidth(480)
+        self.setStyleSheet("QDialog { background:#ffffff; }")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        self._panel = LicensePanel(self)
+        root.addWidget(self._panel)
+        note = QLabel(t("永久授权 · 一机一码 · 本机重装不限次数 · 基础功能一直免费"))
+        note.setStyleSheet("color:#a39a90; font-size:10px;")
+        root.addWidget(note)
+        LANG.changed.connect(self.retranslate_ui)
+
+    @property
+    def _input(self) -> QLineEdit:
+        return self._panel._input
+
+    @property
+    def _result(self) -> QLabel:
+        return self._panel._result
+
+    def retranslate_ui(self, _code: str = "") -> None:
+        self.setWindowTitle(t("升级到专业版"))

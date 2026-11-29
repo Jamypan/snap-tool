@@ -7418,7 +7418,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53.1", APP_VERSION == "V53.1", APP_VERSION)
+    record("AV1 版本号常量为 V53.2", APP_VERSION == "V53.2", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8103,6 +8103,156 @@ def test_v531_invite_and_daily_free() -> None:
             os.environ["SNAPTOOL_HOME"] = old_home
 
 
+def test_v532_about_license_tabs() -> None:
+    """Stage BF：V53.2 关于窗口整合授权（状态条 + 双 Tab + 原地激活）。"""
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QTabWidget, QWidget
+
+    import i18n_data as D
+    import license_core as L
+    import lic_ui
+    from i18n import LANG
+    from snapui import APP_VERSION, AboutDialog, shared_about_dialog
+
+    print("\n--- Stage BF: V53.2 关于窗口整合授权 ---")
+    old_home = os.environ.get("SNAPTOOL_HOME")
+    td = tempfile.mkdtemp()
+    os.environ["SNAPTOOL_HOME"] = td
+    try:
+        L._MACHINE_DIGEST = "0123456789abcdef"
+        L.set_pro_override(False)
+
+        dlg = AboutDialog(None, None)
+        dlg.show()
+        tabs = dlg.findChild(QTabWidget, "aboutTabs")
+
+        # BF1 双 Tab 结构
+        bf1 = (tabs is not None and tabs.count() == 2
+               and tabs.tabText(0) == "软件信息"
+               and tabs.tabText(1) == "授权与升级"
+               and tabs.currentIndex() == 0)
+        record("BF1 关于窗口含软件信息/授权与升级双 Tab", bf1,
+               f"tabs={[tabs.tabText(i) for i in range(tabs.count())] if tabs else []}")
+
+        # BF2 顶部状态条常显未激活 + 今日免费次数；按钮直达授权页
+        st = dlg._status_text.text()
+        bf2 = ("专业版未激活" in st and "今日还可免费使用 3 次" in st
+               and dlg._status_btn.text() == "去升级"
+               and dlg._status.isVisible())
+        record("BF2 状态条常显未激活与免费次数", bf2, st)
+        dlg._status_btn.click()
+        bf2b = tabs.currentWidget() is dlg._license
+        record("BF2b 去升级一键切到授权 Tab", bf2b)
+
+        # BF3 授权页 7 项功能 + 三步流程
+        panel = dlg._license
+        bf3 = (len(lic_ui.PRO_FEATURES) == 7
+               and len(panel._feat_labels) == 7
+               and all("🔒" in x.text() for x in panel._feat_labels)
+               and not panel._free_steps.isHidden()
+               and panel._pro_step.isHidden()
+               and panel._input is not None)
+        record("BF3 授权页含 7 项功能与三步激活", bf3,
+               f"功能数={len(panel._feat_labels)}")
+
+        # BF4 激活后原地更新：状态条变绿、功能打勾、输入框换绑定机器码
+        L.set_pro_override(True)
+        dlg.refresh_license_state()
+        pro_st = dlg._status_text.text()
+        bf4 = ("已解锁专业版" in pro_st and "7 项高级功能全部可用" in pro_st
+               and dlg._status_btn.text() == "授权详情"
+               and all("✓" in x.text() for x in panel._feat_labels)
+               and panel._free_steps.isHidden()
+               and not panel._pro_step.isHidden()
+               and "绑定机器码：0123-4567-89AB-CDEF" in panel._bound.text())
+        record("BF4 激活后状态条与授权页原地更新", bf4, pro_st)
+        dlg.hide()
+
+        # BF5 面板激活成功发信号，外层状态条立即跟着变
+        L.set_pro_override(False)
+        dlg.refresh_license_state()
+        fired = []
+        panel.license_changed.connect(lambda: fired.append(1))
+        L.set_pro_override(True)  # 模拟 activate() 已在 _finish 之外写入授权
+        panel._finish(True, "ok")
+        bf5 = bool(fired) and "已解锁专业版" in dlg._status_text.text()
+        record("BF5 面板激活成功即刷新外层状态条", bf5,
+               f"signal={len(fired)}")
+
+        # BF6 入口统一：托盘/面板的授权入口复用同一个关于窗，不再弹独立升级窗
+        import snap as snapmod
+        holder = snapmod.App.__new__(snapmod.App)
+        holder.main_window = QWidget()
+        holder._about_box = None
+        snapmod.App.show_upgrade(holder)
+        box = holder._about_box
+        bf6 = (isinstance(box, AboutDialog)
+               and box is shared_about_dialog()
+               and tabs_current(box) == 1
+               and getattr(holder, "_upgrade_box", None) is None)
+        record("BF6 授权入口统一走关于窗授权 Tab", bf6,
+               f"同一实例={box is shared_about_dialog()}")
+        snapmod.App.show_about(holder)
+        bf6b = tabs_current(holder._about_box) == 0
+        record("BF6b 关于入口仍默认落在软件信息 Tab", bf6b)
+        holder._about_box.hide()
+
+        # BF7 闸门超限后打开的是关于窗，不是旧独立弹窗
+        gate_src = Path(Path(__file__).with_name("lic_gate.py")).read_text(
+            encoding="utf-8")
+        snap_src = Path(Path(__file__).with_name("snap.py")).read_text(
+            encoding="utf-8")
+        show_upgrade_src = snap_src.split(
+            "    def show_upgrade(self)", 1)[1].split("\n    def ", 1)[0]
+        bf7 = ("shared_about_dialog" in gate_src
+               and "show_license()" in gate_src
+               and "UpgradeDialog" not in show_upgrade_src)
+        record("BF7 闸门与授权入口不再弹独立升级窗", bf7)
+
+        # BF8 新文案 8 语言齐全
+        new_keys = (
+            "软件信息", "去升级", "授权详情",
+            "专业版包含 7 项高级功能", "专业版功能 · 已全部解锁",
+            "已解锁专业版 · 永久授权 · 无需联网 · 7 项高级功能全部可用",
+            "旋转 / 镜像", "透明色与填充透明度", "画布视图放缩",
+            "绑定机器码：{code}",
+            "基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数",
+        )
+        bad = [k for k in new_keys
+               if len(D._ROWS.get(k, ())) != 8
+               or not all(D._ROWS[k])]
+        bf8 = not bad
+        record("BF8 新增界面文案 8 语言齐全", bf8, f"缺失={bad}")
+
+        # BF9 英文切换后 Tab / 状态条跟着变
+        LANG.set_preference("en", persist=False)
+        en_tabs = [box._tabs.tabText(i) for i in range(box._tabs.count())]
+        L.set_pro_override(True)
+        dlg.retranslate_ui()
+        bf9 = ("Software Info" in en_tabs
+               and "License details" in dlg._status_btn.text())
+        record("BF9 切换英文后 Tab 与状态条同步刷新", bf9,
+               f"tabs={en_tabs} btn={dlg._status_btn.text()}")
+        LANG.set_preference("zh_CN", persist=False)
+    finally:
+        L.set_pro_override(True)
+        if old_home is None:
+            os.environ.pop("SNAPTOOL_HOME", None)
+        else:
+            os.environ["SNAPTOOL_HOME"] = old_home
+
+
+def tabs_current(dialog) -> int:
+    """取关于窗口当前 Tab 序号。"""
+    from PySide6.QtWidgets import QTabWidget
+
+    tabs = dialog.findChild(QTabWidget, "aboutTabs")
+    return tabs.currentIndex() if tabs is not None else -1
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -8175,6 +8325,7 @@ if __name__ == "__main__":
     test_v526_clipboard_native_ptr()
     test_v53_license()
     test_v531_invite_and_daily_free()
+    test_v532_about_license_tabs()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

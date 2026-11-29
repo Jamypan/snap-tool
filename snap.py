@@ -101,6 +101,7 @@ from snapui import (  # noqa: E402
     MainWindow,
     PEN_SMOOTH_LABELS,
     make_icon,
+    shared_about_dialog,
 )
 
 WM_HOTKEY = 0x0312
@@ -893,25 +894,23 @@ class App:
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
-    def show_about(self) -> None:
-        # 非模态单例：截图时能被一起隐藏，也不会阻塞事件循环。
-        # AboutDialog 内含头像与联系邮箱，图标跟主窗口 / 托盘保持一致。
+    def show_about(self, tab: str | None = None) -> None:
+        # V53.2：授权并入「关于」，全进程单例；截图时能被一起隐藏。
         if self._about_box is None:
-            self._about_box = AboutDialog(
-                self.main_window, self.main_window.windowIcon()
-            )
-        self._about_box.show()
-        self._about_box.raise_()
-        self._about_box.activateWindow()
+            app_icon = getattr(self.main_window, "windowIcon", lambda: None)()
+            self._about_box = shared_about_dialog(app_icon)
+        box = self._about_box
+        if tab == "license":
+            box.select_license_tab()
+        else:
+            box.select_info_tab()
+        box.show()
+        box.raise_()
+        box.activateWindow()
 
     def show_upgrade(self) -> None:
-        """v53：授权窗口（待激活 / 已激活两态），非模态单例。"""
-        from lic_ui import UpgradeDialog
-        if getattr(self, "_upgrade_box", None) is None:
-            self._upgrade_box = UpgradeDialog(self.main_window)
-        self._upgrade_box.show()
-        self._upgrade_box.raise_()
-        self._upgrade_box.activateWindow()
+        """V53.2：不再弹独立升级窗，统一打开「关于」的授权与升级 Tab。"""
+        self.show_about("license")
 
     def _on_mode_changed(self, mode: str) -> None:
         if mode not in CAPTURE_MODES:

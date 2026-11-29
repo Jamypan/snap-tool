@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QStackedWidget,
+    QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -32,6 +33,8 @@ from PySide6.QtWidgets import (
 from hotkeys import CAPTURE_MODES, Hotkey, mode_label
 from i18n import LANG, app_name, language_choices, language_label, t
 from i18n_docs import about_html, cli_help, cli_help_html, help_html
+from lic_ui import LicensePanel
+from license_core import daily_free_left, is_pro
 from recording_ui import RecordPanel
 from ui_theme import (
     BAR_HEIGHT,
@@ -63,7 +66,7 @@ from ui_theme import (
 # 常量保留简体中文：配置目录名、exe 名、自检与旧版脚本都依赖它，
 # 界面上显示的程序名统一用随语言变化的 app_name()。
 APP_NAME = "截屏助手"
-APP_VERSION = "V53.1"        # 「关于」窗口显示的版本号；改版本只改这一处
+APP_VERSION = "V53.2"        # 「关于」窗口显示的版本号；改版本只改这一处
 CONTACT_EMAIL = "283096251@qq.com"
 
 # 画笔平滑度档位显示文案（key 用中文原文，走 i18n 翻译）
@@ -283,9 +286,9 @@ ABOUT_HTML = f"""
 
 
 class AboutDialog(QDialog):
-    """「关于」：左侧头像，右侧软件说明与联系邮箱。
+    """「关于」（V53.2）：顶部授权状态条 + 软件信息 / 授权与升级两个 Tab。
 
-    非模态单例（由 App.show_about 复用）：关闭只是隐藏，不销毁；
+    非模态单例（由 App.show_about 与 lic_gate 共用）：关闭只是隐藏，不销毁；
     作为顶层窗口，截图时会被 _own_top_levels 一并隐藏，不会被拍进图里。
     """
 
@@ -300,19 +303,64 @@ class AboutDialog(QDialog):
         self.setMinimumWidth(580)
         self.setStyleSheet(
             "QDialog { background:#ffffff; }"
+            "QWidget#aboutStatus { border-bottom:1px solid #eceef1; }"
+            "QLabel#statusDot { border-radius:4px; }"
+            "QLabel#statusText { font-size:12.5px; }"
+            "QPushButton#statusBtn { border:none; border-radius:6px;"
+            " padding:5px 12px; font-size:11.5px; font-weight:700; }"
+            "QTabWidget#aboutTabs::pane { border:none; background:#ffffff; }"
+            "QTabBar::tab { background:#ffffff; color:#7c7c82; font-size:13px;"
+            " padding:11px 4px 10px; margin-right:22px; border:none;"
+            " border-bottom:2px solid transparent; }"
+            "QTabBar::tab:selected { color:#1c1c1e; font-weight:700;"
+            " border-bottom-color:#e8a33d; }"
             "QLabel#aboutAvatar { background:#f7f8fa; border:1px solid #e5e7eb;"
             " border-radius:10px; }"
+            "QWidget#aboutFoot { background:#fcfcfd;"
+            " border-top:1px solid #eceef1; }"
+            "QLabel#footNote { font-size:10.5px; color:#a39a90; }"
             "QPushButton#aboutOk { background:#0a84ff; color:#fff; border:none;"
-            " border-radius:6px; padding:6px 18px; }"
+            " border-radius:6px; padding:7px 22px; }"
             "QPushButton#aboutOk:hover { background:#0969cc; }"
         )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 20, 22, 16)
-        root.setSpacing(16)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
+        # ---- 顶部：授权状态条常显 ----
+        self._status = QWidget()
+        self._status.setObjectName("aboutStatus")
+        sh = QHBoxLayout(self._status)
+        sh.setContentsMargins(20, 11, 20, 11)
+        sh.setSpacing(10)
+        self._status_dot = QLabel()
+        self._status_dot.setObjectName("statusDot")
+        self._status_dot.setFixedSize(8, 8)
+        sh.addWidget(self._status_dot, 0, Qt.AlignVCenter)
+        self._status_text = QLabel("")
+        self._status_text.setObjectName("statusText")
+        self._status_text.setWordWrap(True)
+        sh.addWidget(self._status_text, 1)
+        self._status_btn = QPushButton("")
+        self._status_btn.setObjectName("statusBtn")
+        self._status_btn.setCursor(Qt.PointingHandCursor)
+        self._status_btn.clicked.connect(self.select_license_tab)
+        sh.addWidget(self._status_btn, 0, Qt.AlignVCenter)
+        root.addWidget(self._status)
+
+        # ---- 两个 Tab ----
+        self._tabs = QTabWidget()
+        self._tabs.setObjectName("aboutTabs")
+        self._tabs.setStyleSheet(
+            "QTabWidget#aboutTabs { background:#ffffff; }")
+
+        info = QWidget()
+        il = QVBoxLayout(info)
+        il.setContentsMargins(20, 20, 20, 18)
+        il.setSpacing(16)
         body = QHBoxLayout()
-        body.setSpacing(20)
+        body.setSpacing(18)
         avatar = QLabel()
         avatar.setObjectName("aboutAvatar")
         avatar.setAlignment(Qt.AlignCenter)
@@ -333,23 +381,102 @@ class AboutDialog(QDialog):
         self._text.setOpenExternalLinks(True)   # mailto 交给系统默认邮件客户端
         self._text.setAlignment(Qt.AlignTop)
         body.addWidget(self._text, 1)
-        root.addLayout(body)
+        il.addLayout(body)
+        il.addStretch(1)
+        self._tabs.addTab(info, t("软件信息"))
 
-        row = QHBoxLayout()
-        row.addStretch(1)
+        self._license = LicensePanel(self._tabs)
+        self._license.license_changed.connect(self.refresh_license_state)
+        self._tabs.addTab(self._license, t("授权与升级"))
+        root.addWidget(self._tabs, 1)
+
+        # ---- 底部 ----
+        foot = QWidget()
+        foot.setObjectName("aboutFoot")
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(20, 13, 20, 13)
+        fl.setSpacing(10)
+        self._foot_note = QLabel(
+            t("基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数"))
+        self._foot_note.setObjectName("footNote")
+        self._foot_note.setWordWrap(True)
+        fl.addWidget(self._foot_note, 1)
         self._ok = QPushButton(t("确定"))
         self._ok.setObjectName("aboutOk")
         self._ok.clicked.connect(self.hide)
-        row.addWidget(self._ok)
-        root.addLayout(row)
+        fl.addWidget(self._ok, 0, Qt.AlignVCenter)
+        root.addWidget(foot)
 
         LANG.changed.connect(self.retranslate_ui)
+        self.refresh_license_state()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        """每次打开都重读授权状态与当日剩余免费次数。"""
+        super().showEvent(event)
+        self.refresh_license_state()
+
+    def select_info_tab(self) -> None:
+        """「关于」入口默认落在软件信息页。"""
+        self._tabs.setCurrentIndex(0)
+        self.refresh_license_state()
+
+    def select_license_tab(self) -> None:
+        """状态条「去升级 / 授权详情」与授权入口一键直达。"""
+        self._tabs.setCurrentWidget(self._license)
+        self.refresh_license_state()
+
+    def show_license(self) -> None:
+        """供闸门 / 托盘在超限或点授权时复用同一个关于窗口。"""
+        self.select_license_tab()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def refresh_license_state(self) -> None:
+        pro = is_pro()
+        if pro:
+            self._status_text.setText(
+                t("已解锁专业版 · 永久授权 · 无需联网 · 7 项高级功能全部可用"))
+            self._status_btn.setText(t("授权详情"))
+            bg, fg, dot, btn_bg, btn_fg = (
+                "#f3faf4", "#237a3b", "#2fa34a", "#e8f3ea", "#237a3b")
+        else:
+            self._status_text.setText(
+                t("专业版未激活 · 7 项高级功能已锁定，基础功能不受影响")
+                + " · " + t("今日还可免费使用 {n} 次", n=daily_free_left()))
+            self._status_btn.setText(t("去升级"))
+            bg, fg, dot, btn_bg, btn_fg = (
+                "#fff7ea", "#8a5a12", "#e8a33d", "#e8a33d", "#2a1e08")
+        self._status.setStyleSheet(
+            f"QWidget#aboutStatus {{ background:{bg};"
+            f" border-bottom:1px solid #eceef1; }}"
+            f"QLabel#statusDot {{ background:{dot}; }}"
+            f"QLabel#statusText {{ color:{fg}; }}"
+            f"QPushButton#statusBtn {{ background:{btn_bg}; color:{btn_fg}; }}"
+        )
+        self._license.refresh_state()
 
     def retranslate_ui(self, _code: str = "") -> None:
-        """语言切换后即时刷新标题、正文（含邮箱链接）与按钮。"""
+        """语言切换后即时刷新标题、Tab、正文、状态条与按钮。"""
         self.setWindowTitle(t("关于 {app}", app=app_name()))
+        self._tabs.setTabText(0, t("软件信息"))
+        self._tabs.setTabText(1, t("授权与升级"))
         self._text.setText(about_html(name=app_name()))
         self._ok.setText(t("确定"))
+        self._foot_note.setText(
+            t("基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数"))
+        self.refresh_license_state()
+
+
+_about_dialog: AboutDialog | None = None
+
+
+def shared_about_dialog(icon: QIcon | None = None) -> AboutDialog:
+    """全进程共用一个「关于」窗口：关于入口、授权入口、免费次数闸门都走它。"""
+    global _about_dialog
+    if _about_dialog is None:
+        _about_dialog = AboutDialog(None, icon)
+    return _about_dialog
 
 
 # ---------------------------------------------------------------------------
