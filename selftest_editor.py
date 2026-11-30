@@ -6133,23 +6133,26 @@ def test_v38_layout_redesign() -> None:
     record("AJ13 编辑器无标题栏 / 顶部行 / 底部 Dock", ok_aj13,
            f"phase={dock._phase} dock_y={dg.top()} canvas_h={ed.canvas.height()}")
 
-    # AJ14 Dock 顺序：选择 + 10 工具 + 撤销（VA54 新增多边形 / 裁剪 / 抠图）
+    # AJ14 Dock 顺序：选择 + 11 工具 + 撤销（bool 组在多边形与裁剪之间）
     order2 = []
     for i in range(dock._lay.count()):
         w = dock._lay.itemAt(i).widget()
         for k, b in dock._buttons.items():
             if b is w:
                 order2.append(k)
+        if w is dock._bool_btn:
+            order2.append("bool")
         for k, b in dock._actions.items():
             if b is w:
                 order2.append(k)
     ok_aj14 = (
-        order2[:11] == ["select", "rect", "ellipse", "polygon", "clip", "matte",
-                        "arrow", "line", "pen", "mosaic", "text"]
-        and order2[11:] == ["撤销"]
+        order2[:12] == ["select", "rect", "ellipse", "polygon", "bool",
+                        "clip", "matte", "arrow", "line", "pen", "mosaic",
+                        "text"]
+        and order2[12:] == ["撤销"]
         and dock._buttons["select"].isChecked()
     )
-    record("AJ14 Dock = 选择+10工具+撤销", ok_aj14, f"order={order2}")
+    record("AJ14 Dock = 选择+bool组+10工具+撤销", ok_aj14, f"order={order2}")
 
     # AJ15 顶部按钮取代 ☰；重复命令已从菜单移除；变换/放缩平铺成独立按钮（v45）
     top_keys = set(ed._top_buttons)
@@ -8753,30 +8756,47 @@ def test_w_delete_boolean() -> None:
     cv.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
     record("W3 Delete / Backspace 删除标注", d1 and not cv.shapes)
 
-    # W4 面板按需显隐（布尔改为图标开关按钮组）
+    # W4 Dock 布尔按钮组：置灰 / 点亮 / 向上弹出 / 执行 / 收起
     sp = StylePanel()
     sp.set_state(a, {}, tool="select", multi=[])
     del_vis = not sp._delete_btn.isHidden()
-    hint_vis = not sp._bool_section.isHidden() and not sp._bool_hint.isHidden()
-    toggle_hid = sp._bool_toggle_btn.isHidden() and sp._bool_row.isHidden()
-    sp.set_state(None, {}, tool="select", multi=[a, b])
-    toggle_vis = not sp._bool_toggle_btn.isHidden()
-    row_hid_before = sp._bool_row.isHidden()
-    sp._bool_toggle_btn.click()
-    row_vis_open = (not sp._bool_row.isHidden()
-                    and sp._bool_toggle_btn.isChecked()
-                    and all(not w.isHidden() for w in sp._bool_btns.values()))
-    tips = all(sp._bool_btns[k].toolTip() == t(n) for k, n in
-               (("union", "并集"), ("subtract", "差集"),
-                ("intersect", "交集"), ("xor", "异或")))
-    sp._bool_toggle_btn.click()
-    row_hid_again = sp._bool_row.isHidden()
-    w4 = (del_vis and hint_vis and toggle_hid and toggle_vis
-          and row_hid_before and row_vis_open and row_hid_again and tips)
-    record("W4 删除按钮与布尔图标组按需显隐/展开", w4,
-           f"删除按钮={del_vis} 单选提示={hint_vis} 未选隐藏={toggle_hid} "
-           f"多选开关={toggle_vis} 展开={row_vis_open} 收起={row_hid_again} "
-           f"提示={tips}")
+    panel_clean = not any(hasattr(sp, x) for x in (
+        "_bool_section", "_bool_row", "_bool_toggle_btn", "_bool_btns"))
+    tb = Canvas(QImage(300, 300, QImage.Format_ARGB32), [])
+    tb.base.fill(0xffffffff)
+    tb.resize(900, 640)
+    tb.show()
+    tb.toolbar.set_phase("dock")
+    app.processEvents()
+    dis = (not tb.toolbar._bool_btn.isEnabled()
+           and "Ctrl" in tb.toolbar._bool_btn.toolTip())
+    ta, tb2 = rects(tb)
+    tb._multi = [ta, tb2]
+    tb._refresh_style_panel()
+    en = tb.toolbar._bool_btn.isEnabled()
+    tb.toolbar._bool_btn.click()
+    app.processEvents()
+    fly = tb.toolbar._bool_fly
+    fly_ok = (fly is not None and fly.isVisible()
+              and len(fly._btns) == 4
+              and tb.toolbar._bool_btn.isChecked()
+              and fly.mapToGlobal(fly.rect().topLeft()).y()
+              < tb.toolbar._bool_btn.mapToGlobal(
+                  tb.toolbar._bool_btn.rect().bottomLeft()).y())
+    got: dict = {}
+    fly.op_requested.connect(lambda k: got.update(op=k))
+    fly._btns["union"].click()
+    app.processEvents()
+    done = (got.get("op") == "union" and len(tb.shapes) == 1
+            and tb.shapes[0].path is not None
+            and not fly.isVisible()
+            and not tb.toolbar._bool_btn.isChecked())
+    tb.undo()
+    restored = len(tb.shapes) == 2 and len(tb._multi) == 2
+    w4 = del_vis and panel_clean and dis and en and fly_ok and done and restored
+    record("W4 Dock 布尔按钮组置灰/点亮/弹出/执行/撤销", w4,
+           f"删除按钮={del_vis} 面板无布尔={panel_clean} 置灰提示={dis} "
+           f"点亮={en} 弹出={fly_ok} 执行收起={done} 撤销={restored}")
 
     # W5 四种运算结果范围 + 撤销恢复两个图形与选集
     cases = (

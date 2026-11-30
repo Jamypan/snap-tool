@@ -228,6 +228,9 @@ class Canvas(QWidget):
         self.toolbar.save_clicked.connect(lambda: self.save_requested.emit(self.compose()))
         self.toolbar.ocr_clicked.connect(lambda: self.ocr_requested.emit(self.base.copy()))
         self.toolbar.style_clicked.connect(self._toggle_style_panel)
+        # VA54：Dock 布尔按钮组（多边形与裁剪之间）弹出命令的执行入口
+        self.toolbar.bool_op_requested.connect(self._on_bool_op)
+        self.toolbar.set_bool_ready(False)
         self.toolbar.rot_cw_clicked.connect(lambda: self.transform_image("cw"))
         self.toolbar.rot_ccw_clicked.connect(lambda: self.transform_image("ccw"))
         self.toolbar.flip_h_clicked.connect(lambda: self.transform_image("flip_h"))
@@ -397,6 +400,8 @@ class Canvas(QWidget):
         self._tool = key
         if key != "select":
             self._multi = []
+        # VA54：切换工具即清空布尔选集，Dock 开关随之置灰
+        self.toolbar.set_bool_ready(False)
         # VA54：切到非封闭绘制工具时退出「裁剪引导」流程
         if key not in ("rect", "ellipse", "polygon", "clip"):
             self._clip_pending = False
@@ -464,6 +469,8 @@ class Canvas(QWidget):
         self.style_panel.set_state(self._selected, defaults,
                                    tool=getattr(self, "_tool", None),
                                    multi=getattr(self, "_multi", None))
+        # VA54：Ctrl/Shift 加选只走这里刷新，同步 Dock 布尔开关亮灭
+        self.toolbar.set_bool_ready(len(self._multi) > 1)
 
     def _right_inset(self) -> int:
         """右侧样式面板占用的宽度（面板可见时画布要让开）。"""
@@ -598,6 +605,8 @@ class Canvas(QWidget):
         self.update()
 
     def _on_select_changed(self) -> None:
+        # VA54：布尔开关按钮跟随选集数量亮灭（多边形与裁剪之间的 Dock 组）
+        self.toolbar.set_bool_ready(len(self._multi) > 1)
         if not self._style_panel_allowed():
             # 马赛克工具 / 选中马赛克：不弹面板，已经开着的也收起
             self.style_panel.hide()
@@ -679,6 +688,10 @@ class Canvas(QWidget):
         self._on_select_changed()
         self.update()
         return True
+
+    def _on_bool_op(self, mode: str) -> None:
+        """Dock 布尔按钮组弹出命令 → 执行并 / 差 / 交 / 异或。"""
+        self.boolean_op(mode)
 
     def boolean_op(self, mode: str) -> bool:
         """对多选封闭图形做并 / 差 / 交 / 异或，结果是一条可编辑标注。"""
