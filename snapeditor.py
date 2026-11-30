@@ -837,6 +837,8 @@ class Shape:
     smooth_flags: list[bool] = field(default_factory=list)   # 每点：平滑 / 尖角
     curved_edges: dict[int, tuple[QPointF, QPointF]] = field(
         default_factory=dict)                 # 边序号 -> (控制点1, 控制点2)
+    # 布尔运算结果：保留完整路径（含曲线与孔洞），angle 已烘焙为 0。
+    path: QPainterPath | None = None
 
 
 def polygon_path(s: Shape) -> QPainterPath:
@@ -859,6 +861,31 @@ def polygon_path(s: Shape) -> QPainterPath:
             path.lineTo(end)
     if closed:
         path.closeSubpath()
+    return path
+
+
+def shape_outline_path(s: Shape) -> QPainterPath:
+    """封闭图形 -> 用于布尔运算的 QPainterPath（逻辑坐标，旋转已烘焙）。
+
+    rect / ellipse / polygon 直接构造；布尔运算结果自带 path（可能含孔洞），
+    直接复用，避免「转多边形」时丢失曲线与挖空区域。
+    """
+    sp = getattr(s, "path", None)
+    if sp is not None and not sp.isEmpty():
+        path = QPainterPath(sp)
+    elif s.kind == "rect" and s.rect is not None:
+        path = QPainterPath()
+        path.addRect(QRectF(s.rect))
+    elif s.kind == "ellipse" and s.rect is not None:
+        path = QPainterPath()
+        path.addEllipse(QRectF(s.rect))
+    elif s.kind == "polygon":
+        path = polygon_path(s)
+    else:
+        return QPainterPath()
+    tf = shape_rotation_transform(s)
+    if not tf.isIdentity():
+        path = tf.map(path)
     return path
 
 
@@ -1289,9 +1316,14 @@ def _draw_shape_raw(p: QPainter, s: Shape, base_image: QImage, dpr: float,
         )
 
     elif s.kind == "polygon":
-        if len(s.points) < 2:
-            return
-        path = polygon_path(s)
+        # 布尔运算结果自带 path（含可能的孔洞）；普通多边形仍按顶点构造
+        sp = getattr(s, "path", None)
+        if sp is not None and not sp.isEmpty():
+            path = sp
+        else:
+            if len(s.points) < 2:
+                return
+            path = polygon_path(s)
         bpen = QPen(s.color)
         bpen.setWidth(s.width)
         bpen.setJoinStyle(Qt.RoundJoin)
@@ -1696,6 +1728,20 @@ class StylePanel(QWidget):
         self._poly_all_curve_btn = _button("所有边转曲线", "poly_all_curve", True, "primary")
         self._poly_all_line_btn = _button("还原为直线", "poly_all_line", True)
 
+        # --- 删除选中标注 + 封闭图形布尔运算 ---
+        self._delete_btn = _button("删除标注", "delete_selected", True, "dark")
+        self._bool_section = _section("布尔运算")
+        self._bool_hint = QLabel(t("按住 Ctrl 或 Shift 点击另一个封闭图形，可多选"))
+        self._bool_hint.setWordWrap(True)
+        root.addWidget(self._bool_hint)
+        self._bool_status = QLabel("")
+        root.addWidget(self._bool_status)
+        self._bool_btns = {
+            k: _button(name, "bool_op", k, "active")
+            for k, name in (("union", "并集"), ("subtract", "差集"),
+                            ("intersect", "交集"), ("xor", "异或"))
+        }
+
         # --- 形状裁剪 ---
         self._clip_section = _section("形状裁剪", pro=True)
         self._clip_shape_label = QLabel(t("裁剪依据"))
@@ -1801,6 +1847,9 @@ class StylePanel(QWidget):
             self._matte_smooth_label, self._matte_smooth_slider,
             self._matte_privacy, self._matte_done_btn,
         ]
+        self._bool_only = ([
+            self._bool_section, self._bool_hint, self._bool_status,
+        ] + list(self._bool_btns.values()))
         # 初始隐藏填充/背景色块（勾选「启用」后才显示）
         for b in self._fill_btns + self._bg_btns:
             b.setVisible(False)
@@ -1927,6 +1976,12 @@ class StylePanel(QWidget):
         self._matte_smooth_label.setText(t("边缘平滑"))
         self._matte_privacy.setText(t("抠图在本机完成，不联网、不上传图片。"))
         self._matte_done_btn.setText(t("完成抠图"))
+        self._delete_btn.setText(t("删除标注"))
+        self._bool_section.setText(t("布尔运算"))
+        self._bool_hint.setText(t("按住 Ctrl 或 Shift 点击另一个封闭图形，可多选"))
+        for k, name in (("union", "并集"), ("subtract", "差集"),
+                        ("intersect", "交集"), ("xor", "异或")):
+            self._bool_btns[k].setText(t(name))
 
     # ---------------------------------------------------------- 工具方法
     def _emit(self, key: str, value) -> None:
@@ -2045,11 +2100,13 @@ class StylePanel(QWidget):
 
     # ---------------------------------------------------------- 状态回填
     def set_state(self, shape: Shape | None, defaults: dict,
-                  tool: str | None = None) -> None:
+                  tool: str | None = None,
+                  multi: list[Shape] | None = None) -> None:
         """根据选中标注（或默认值）回填面板状态，并按类型显隐控件。
 
         shape 为 None 表示没有选中标注，此时用 defaults 里的当前样式值。
         tool 为 VA54 当前激活工具：polygon / clip / matte 时显示对应功能组。
+        multi 为布尔运算选中的多个封闭图形（≥2 时才显示布尔区）。
         """
         # 取实际要回填的值
         color = shape.color if shape else defaults.get("color", QColor(DEFAULT_PEN))
@@ -2113,6 +2170,25 @@ class StylePanel(QWidget):
             w.setVisible(show_clip)
         for w in self._matte_only:
             w.setVisible(show_matte)
+        # 删除按钮只在有选中标注时出现；裁剪 / 抠图工具下不显示，
+        # 避免误删作为裁剪依据的封闭区域。
+        self._delete_btn.setVisible(shape is not None
+                                    and not (show_clip or show_matte))
+        show_bool = (len(multi or ()) >= 2
+                     and not (show_clip or show_matte))
+        # 选中一个封闭图形时就给出多选提示，否则用户不知道可以按 Ctrl
+        show_bool_hint = ((kind in ("rect", "ellipse", "polygon")
+                           or len(multi or ()) >= 1)
+                          and not (show_clip or show_matte))
+        self._bool_section.setVisible(show_bool_hint)
+        self._bool_hint.setVisible(show_bool_hint)
+        for w in self._bool_only:
+            if w in (self._bool_section, self._bool_hint):
+                continue
+            w.setVisible(show_bool)
+        if show_bool:
+            self._bool_status.setText(
+                t("已选 {n} 个封闭图形", n=len(multi or ())))
         if show_clip or show_matte:
             for w in ([self._line_label, self._custom_btn,
                        self._transparent_btn] + self._color_btns):
@@ -4101,11 +4177,17 @@ class Overlay(QWidget):
             "end": QPoint(s.end) if s.end else None,
             "points": list(s.points) if s.points else [],
             "pos": QPoint(s.pos) if s.pos else None,
+            "path": (QPainterPath(s.path)
+                     if getattr(s, "path", None) is not None else None),
         }
 
     @staticmethod
     def _translate_shape(s: Shape, delta: QPoint) -> None:
         """把一条标注整体平移 delta 像素。"""
+        sp = getattr(s, "path", None)
+        if sp is not None and not sp.isEmpty():
+            sp.translate(delta)
+            return
         if s.kind in ("rect", "ellipse", "mosaic") and s.rect:
             s.rect.translate(delta)
         elif s.kind in ("arrow", "line") and s.start and s.end:
@@ -4129,6 +4211,8 @@ class Overlay(QWidget):
             s.points = list(snap["points"])
         if snap.get("pos") is not None:
             s.pos = QPoint(snap["pos"])
+        if snap.get("path") is not None:
+            s.path = QPainterPath(snap["path"])
 
     def _on_select_changed(self) -> None:
         """选中标注变化后：自动弹出样式面板并回填，或隐藏。

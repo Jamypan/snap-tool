@@ -2310,5 +2310,95 @@ _ROWS.update({
         "Pro",
     ),
 
+
+    # ---- 删除标注 / 布尔运算 ----
+    "删除标注": (
+        
+        "删除标注",
+        "刪除標註",
+        "Delete shape",
+        "図形を削除",
+        "도형 삭제",
+        "Supprimer la forme",
+        "Formular löschen",
+        "Eliminar forma",
+    ),
+    "布尔运算": (
+        
+        "布尔运算",
+        "布爾運算",
+        "Boolean operations",
+        "ブール演算",
+        "불리언 연산",
+        "Opérations booléennes",
+        "Boolesche Operationen",
+        "Operaciones booleanas",
+    ),
+    "按住 Ctrl 或 Shift 点击另一个封闭图形，可多选": (
+        
+        "按住 Ctrl 或 Shift 点击另一个封闭图形，可多选",
+        "按住 Ctrl 或 Shift 點擊另一個封閉圖形，可多選",
+        "Hold Ctrl or Shift and click another closed shape to select multiple",
+        "Ctrl または Shift を押しながら別の閉じた図形をクリックすると複数選択できます",
+        "Ctrl 또는 Shift를 누른 채 다른 닫힌 도형을 클릭하면 다중 선택됩니다",
+        "Maintenez Ctrl ou Shift et cliquez sur une autre forme fermée pour en sélectionner plusieurs",
+        "Strg oder Shift gedrückt halten und eine andere geschlossene Form anklicken, um mehrere auszuwählen",
+        "Mantenga Ctrl o Shift y haga clic en otra forma cerrada para seleccionar varias",
+    ),
+    "并集": (
+        
+        "并集",
+        "聯集",
+        "Union",
+        "和集合",
+        "합집합",
+        "Union",
+        "Vereinigung",
+        "Unión",
+    ),
+    "差集": (
+        
+        "差集",
+        "差集",
+        "Difference",
+        "差集合",
+        "차집합",
+        "Différence",
+        "Differenz",
+        "Diferencia",
+    ),
+    "交集": (
+        
+        "交集",
+        "交集",
+        "Intersection",
+        "共通集合",
+        "교집합",
+        "Intersection",
+        "Schnittmenge",
+        "Intersección",
+    ),
+    "异或": (
+        
+        "异或",
+        "異或",
+        "XOR",
+        "排他的論理和",
+        "배타적 논리합",
+        "OU exclusif",
+        "Exklusives Oder",
+        "XOR",
+    ),
+    "已选 {n} 个封闭图形": (
+        
+        "已选 {n} 个封闭图形",
+        "已選 {n} 個封閉圖形",
+        "{n} closed shapes selected",
+        "{n} 個の閉じた図形を選択中",
+        "닫힌 도형 {n}개 선택됨",
+        "{n} formes fermées sélectionnées",
+        "{n} geschlossene Formen ausgewählt",
+        "{n} formas cerradas seleccionadas",
+    ),
 })
 

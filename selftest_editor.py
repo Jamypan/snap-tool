@@ -8695,6 +8695,166 @@ def test_v54_shape_clip_matting() -> None:
            f"{flows} 撤销={undo_ok}")
 
 
+def test_w_delete_boolean() -> None:
+    """Stage W：删除选中标注 + 封闭图形布尔运算（并 / 差 / 交 / 异或）。"""
+    import numpy as np
+    from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent
+    from snapeditor import Shape, StylePanel, shape_outline_path
+    from snap_editor import Canvas
+    from i18n_data import _ROWS
+
+    app = QApplication.instance() or QApplication([])
+
+    def mk_canvas():
+        cv = Canvas(QImage(300, 300, QImage.Format_ARGB32), [])
+        cv.base.fill(0xffffffff)
+        cv.resize(700, 600)
+        cv.show()
+        app.processEvents()
+        return cv
+
+    def rects(cv):
+        a = Shape(kind="rect", rect=QRect(50, 50, 120, 120))
+        b = Shape(kind="rect", rect=QRect(120, 120, 120, 120))
+        cv.shapes = [a, b]
+        return a, b
+
+    # W1 path 字段与轮廓构造
+    a1, b1 = rects(mk_canvas())
+    path_a = shape_outline_path(a1)
+    holder = Shape(kind="polygon", path=path_a)
+    w1 = (Shape(kind="rect").path is None and not path_a.isEmpty()
+          and not shape_outline_path(holder).isEmpty())
+    record("W1 Shape.path 默认空且布尔轮廓可构造", w1)
+
+    # W2 删除选中标注 + 撤销原位恢复
+    cv = mk_canvas()
+    a, b = rects(cv)
+    cv._selected = a
+    ok_del = cv.delete_selected()
+    w2 = (ok_del and len(cv.shapes) == 1
+          and cv.shapes[0].rect == QRect(120, 120, 120, 120)
+          and cv._op_stack == ["delete"])
+    cv.undo()
+    w2 = w2 and len(cv.shapes) == 2 and (
+        cv.shapes[0].rect == QRect(50, 50, 120, 120)
+        and cv.shapes[1].rect == QRect(120, 120, 120, 120))
+    record("W2 删除选中标注且撤销原位恢复", w2)
+
+    # W3 Delete / Backspace 快捷键
+    cv = mk_canvas()
+    a, b = rects(cv)
+    cv._selected = b
+    cv.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+    d1 = len(cv.shapes) == 1
+    cv._selected = cv.shapes[0]
+    cv.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
+    record("W3 Delete / Backspace 删除标注", d1 and not cv.shapes)
+
+    # W4 面板按需显隐
+    sp = StylePanel()
+    sp.set_state(a, {}, tool="select", multi=[])
+    del_vis = not sp._delete_btn.isHidden()
+    hint_vis = not sp._bool_section.isHidden() and not sp._bool_hint.isHidden()
+    ops_hid = all(w.isHidden() for w in sp._bool_only
+                  if w not in (sp._bool_section, sp._bool_hint))
+    sp.set_state(None, {}, tool="select", multi=[a, b])
+    bool_vis = all(not w.isHidden() for w in sp._bool_only)
+    w4 = (del_vis and hint_vis and ops_hid and bool_vis
+          and "2" in sp._bool_status.text())
+    record("W4 删除按钮与布尔面板按需显隐", w4,
+           f"删除按钮={del_vis} 单选提示={hint_vis} 运算按钮隐藏={ops_hid} "
+           f"多选显示={bool_vis}")
+
+    # W5 四种运算结果范围 + 撤销恢复两个图形与选集
+    cases = (
+        ("union", QRectF(50, 50, 190, 190)),
+        ("subtract", QRectF(50, 50, 120, 120)),
+        ("intersect", QRectF(120, 120, 50, 50)),
+        ("xor", QRectF(50, 50, 190, 190)),
+    )
+    brs: dict[str, bool] = {}
+    for mode, expect in cases:
+        cv = mk_canvas()
+        a, b = rects(cv)
+        cv._multi = [a, b]
+        ok = cv.boolean_op(mode)
+        out = cv.shapes[0] if cv.shapes else None
+        bb = out.path.boundingRect() if out is not None and out.path else QRectF()
+        same = (abs(bb.x() - expect.x()) < 1 and abs(bb.y() - expect.y()) < 1
+                and abs(bb.width() - expect.width()) < 1
+                and abs(bb.height() - expect.height()) < 1)
+        cv.undo()
+        restored = (len(cv.shapes) == 2 and len(cv._multi) == 2
+                    and cv.shapes[0].rect == QRect(50, 50, 120, 120)
+                    and cv.shapes[1].rect == QRect(120, 120, 120, 120))
+        brs[mode] = ok and same and restored
+    record("W5 并/差/交/异或结果正确且可撤销", all(brs.values()), f"{brs}")
+
+    # W6 真实 Ctrl 点选多选
+    cv = mk_canvas()
+    a, b = rects(cv)
+    cv._set_tool("select")
+
+    def ctrl_click(pt):
+        q = cv._to_screen(pt)
+        qf = QPointF(q.x(), q.y())
+        cv.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, qf,
+                                       Qt.LeftButton, Qt.LeftButton,
+                                       Qt.ControlModifier))
+        cv.mouseReleaseEvent(QMouseEvent(QEvent.Type.MouseButtonRelease, qf,
+                                         Qt.LeftButton, Qt.LeftButton,
+                                         Qt.ControlModifier))
+
+    ctrl_click(QPoint(100, 100))
+    ctrl_click(QPoint(200, 200))
+    w6 = len(cv._multi) == 2
+    record("W6 Ctrl 点击可多选封闭图形", w6, f"多选={len(cv._multi)}")
+
+    # W7 布尔结果可拖动、快照可还原 path
+    cv = mk_canvas()
+    a, b = rects(cv)
+    cv._multi = [a, b]
+    cv.boolean_op("union")
+    out = cv.shapes[0]
+    before = QRectF(out.path.boundingRect())
+    snap = cv._shape_geometry(out)
+    cv._translate_shape(out, QPoint(10, 20))
+    moved = out.path.boundingRect()
+    cv._restore_shape_geometry(out, snap)
+    w7 = (abs(moved.x() - before.x() - 10) < 1
+          and abs(out.path.boundingRect().x() - before.x()) < 1)
+    record("W7 布尔结果可平移且快照还原 path", w7)
+
+    # W8 无选集时不误操作
+    cv = mk_canvas()
+    a, b = rects(cv)
+    w8 = (not cv.delete_selected() or cv.shapes) and not cv.boolean_op("union")
+    record("W8 无选中/选集不足时操作不生效", w8)
+
+    # W9 8 语言新词条
+    keys = ("删除标注", "布尔运算", "并集", "差集", "交集", "异或",
+            "按住 Ctrl 或 Shift 点击另一个封闭图形，可多选",
+            "已选 {n} 个封闭图形")
+    bad_keys = [k for k in keys
+                if len(_ROWS.get(k, ())) != 8 or not all(_ROWS.get(k, ()))]
+    record("W9 新词条 8 语言齐全", not bad_keys, f"缺失={bad_keys}")
+
+    # W10 差集结果在画布上真的挖空（蓝色填充被减去，洞露出白底）
+    cv = mk_canvas()
+    a, b = rects(cv)
+    a.fill_color = QColor("#ff0000ff")   # BGRA：蓝通道 = 255
+    cv._multi = [a, b]
+    cv.boolean_op("subtract")
+    composed = cv.compose()
+    arr = np.frombuffer(composed.bits(), dtype=np.uint8).reshape(300, 300, 4)
+    # 蓝色填充 #ff0000ff 的 G/R 通道为 0，白底为 255——用 G 通道区分
+    w10 = int(arr[145, 145, 1]) > 240 and int(arr[60, 60, 1]) < 20
+    record("W10 差集结果挖空重叠区（填充不覆盖）", w10,
+           f"洞G={arr[145,145,1]} 保留G={arr[60,60,1]}")
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -8769,6 +8929,7 @@ if __name__ == "__main__":
     test_v531_invite_and_daily_free()
     test_v532_about_license_tabs()
     test_v54_shape_clip_matting()
+    test_w_delete_boolean()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

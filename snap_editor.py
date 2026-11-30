@@ -60,6 +60,7 @@ from snapeditor import (
     MIN_SELECT,
     OcrLayer,
     polygon_path,
+    shape_outline_path,
     OcrPanel,
     PEN_WIDTH,
     pen_smooth_min_step,
@@ -154,10 +155,14 @@ class Canvas(QWidget):
         self._pen_arrow_start = False
         self._pen_arrow_end = False
         self._selected: Shape | None = None
+        # 布尔运算多选（Ctrl / Shift 点选封闭图形）
+        self._multi: list[Shape] = []
 
-        # 撤销栈：记录「新增标注 / 整图变换」的顺序，变换另存完整快照
+        # 撤销栈：记录「新增标注 / 删除 / 布尔运算 / 整图变换」的顺序
         self._op_stack: list[str] = []
         self._transform_snapshots: list[tuple[QImage, list[Shape]]] = []
+        self._delete_snapshots: list[tuple[int, Shape]] = []   # (原索引, 被删标注)
+        self._bool_snapshots: list[tuple[list[int], list[Shape], Shape]] = []
 
         self._mode = "idle"  # idle | drawing | dragging_shape | reshaping_arrow
         self._drag_origin: QPoint | None = None
@@ -382,11 +387,16 @@ class Canvas(QWidget):
             for i, c in (getattr(s, "curved_edges", {}) or {}).items()
             if c and len(c) == 2
         }
+        sp = getattr(s, "path", None)
+        if sp is not None:
+            ns.path = QPainterPath(sp)
         return ns
 
     # ------------------------------------------------------------ 工具 / 样式
     def _set_tool(self, key: str) -> None:
         self._tool = key
+        if key != "select":
+            self._multi = []
         # VA54：切到非封闭绘制工具时退出「裁剪引导」流程
         if key not in ("rect", "ellipse", "polygon", "clip"):
             self._clip_pending = False
@@ -452,7 +462,8 @@ class Canvas(QWidget):
             "pen_arrow_end": self._pen_arrow_end,
         }
         self.style_panel.set_state(self._selected, defaults,
-                                   tool=getattr(self, "_tool", None))
+                                   tool=getattr(self, "_tool", None),
+                                   multi=getattr(self, "_multi", None))
 
     def _right_inset(self) -> int:
         """右侧样式面板占用的宽度（面板可见时画布要让开）。"""
@@ -473,6 +484,12 @@ class Canvas(QWidget):
         target = self._selected
         for key, value in changes.items():
             # VA54：功能按钮 / 参数键（先处理，不写进 Shape）
+            if key == "delete_selected":
+                self.delete_selected()
+                continue
+            if key == "bool_op":
+                self.boolean_op(str(value))
+                continue
             if key == "clip_tool":
                 self._set_tool(str(value))
                 self.toolbar._on_tool(str(value))
@@ -612,6 +629,27 @@ class Canvas(QWidget):
             self._place_toolbar()
             self.update()
             return
+        if op == "delete":
+            if self._delete_snapshots:
+                idx, shape = self._delete_snapshots.pop()
+                self.shapes.insert(min(idx, len(self.shapes)), shape)
+                self._selected = shape
+                self._on_select_changed()
+            else:
+                self._selected = None
+                self.update()
+            return
+        if op == "bool":
+            if self._bool_snapshots:
+                indices, saved, result = self._bool_snapshots.pop()
+                if result in self.shapes:
+                    self.shapes.remove(result)
+                for i, s in zip(indices, saved):
+                    self.shapes.insert(min(i, len(self.shapes)), s)
+                self._multi = list(saved)
+                self._selected = saved[0] if saved else None
+                self._on_select_changed()
+            return
         if self.shapes:
             self._selected = None
             self.shapes.pop()
@@ -620,9 +658,84 @@ class Canvas(QWidget):
             self._selected = None
             self.update()
 
+    # ------------------------------------------------------- 删除 / 布尔运算
+    def delete_selected(self) -> bool:
+        """删除当前选中的标注，进撤销栈（Ctrl+Z 可恢复）。"""
+        if self._selected is None:
+            return False
+        self._commit_text()
+        s = self._selected
+        if s is None:
+            return False
+        try:
+            idx = self.shapes.index(s)
+        except ValueError:
+            return False
+        self.shapes.pop(idx)
+        self._delete_snapshots.append((idx, self._clone(s)))
+        self._op_stack.append("delete")
+        self._selected = None
+        self._multi = [m for m in self._multi if m is not s]
+        self._on_select_changed()
+        self.update()
+        return True
+
+    def boolean_op(self, mode: str) -> bool:
+        """对多选封闭图形做并 / 差 / 交 / 异或，结果是一条可编辑标注。"""
+        if mode not in ("union", "subtract", "intersect", "xor"):
+            return False
+        shapes = [s for s in self._multi
+                  if s in self.shapes and (
+                      s.kind in CLOSED_TOOLS
+                      or getattr(s, "path", None) is not None)]
+        if len(shapes) < 2:
+            return False
+        self._commit_text()
+        paths = [shape_outline_path(s) for s in shapes]
+        if any(p.isEmpty() for p in paths):
+            return False
+        result = QPainterPath(paths[0])
+        for p in paths[1:]:
+            if mode == "union":
+                result = result.united(p)
+            elif mode == "subtract":
+                result = result.subtracted(p)
+            elif mode == "intersect":
+                result = result.intersected(p)
+            else:
+                # Qt6 的 QPainterPath 没有 xored：用 (A-B)∪(B-A)
+                a = result
+                result = a.subtracted(p).united(p.subtracted(a))
+        if result.isEmpty():
+            return False
+        out = self._clone(shapes[0])
+        out.kind = "polygon"
+        out.path = result
+        out.rect = None
+        out.points = []
+        out.angle = 0.0
+        out.closed = True
+        out.smooth_flags = []
+        out.curved_edges = {}
+        indices = [self.shapes.index(s) for s in shapes]
+        snapshot = [self._clone(s) for s in shapes]
+        for s in shapes:
+            self.shapes.remove(s)
+        self.shapes.append(out)
+        self._bool_snapshots.append((indices, snapshot, out))
+        self._op_stack.append("bool")
+        self._selected = out
+        self._multi = []
+        self._on_select_changed()
+        self.update()
+        return True
+
     # ------------------------------------------------------------ 命中检测
     @staticmethod
     def _bbox(s: Shape) -> QRect | None:
+        sp = getattr(s, "path", None)
+        if sp is not None and not sp.isEmpty():
+            return sp.boundingRect().toRect()
         if s.kind in ("rect", "ellipse", "mosaic") and s.rect:
             return QRect(s.rect)
         if s.kind in ("arrow", "line") and s.start and s.end:
@@ -671,6 +784,20 @@ class Canvas(QWidget):
                     self._on_select_changed()
                     return True
             elif s.kind == "polygon":
+                sp = getattr(s, "path", None)
+                if sp is not None and not sp.isEmpty():
+                    # 布尔结果：路径命中 + 边界容差探针
+                    hit = sp.contains(QPointF(pos))
+                    if not hit:
+                        probe = QPainterPath()
+                        probe.addEllipse(QRectF(
+                            pos.x() - tol, pos.y() - tol, 2 * tol, 2 * tol))
+                        hit = sp.intersects(probe)
+                    if hit:
+                        self._selected = s
+                        self._on_select_changed()
+                        return True
+                    continue
                 pts = list(s.points)
                 if pts and getattr(s, "closed", True):
                     pts.append(pts[0])
@@ -914,10 +1041,16 @@ class Canvas(QWidget):
                 for i, c in (getattr(s, "curved_edges", {}) or {}).items()
             },
             "smooth_flags": list(getattr(s, "smooth_flags", []) or []),
+            "path": (QPainterPath(s.path)
+                     if getattr(s, "path", None) is not None else None),
         }
 
     @staticmethod
     def _translate_shape(s: Shape, delta: QPoint) -> None:
+        sp = getattr(s, "path", None)
+        if sp is not None and not sp.isEmpty():
+            sp.translate(delta)
+            return
         if s.kind in ("rect", "ellipse", "mosaic") and s.rect:
             s.rect.translate(delta)
         elif s.kind in ("arrow", "line") and s.start and s.end:
@@ -951,6 +1084,8 @@ class Canvas(QWidget):
             s.curved_edges = dict(snap["curved_edges"])
         if "smooth_flags" in snap and s.kind == "polygon":
             s.smooth_flags = list(snap["smooth_flags"])
+        if snap.get("path") is not None:
+            s.path = QPainterPath(snap["path"])
 
     # ------------------------------------------------------------ 文字工具
     def _begin_text(self, ipos: QPoint, existing: Shape | None = None) -> None:
@@ -1058,6 +1193,10 @@ class Canvas(QWidget):
                 self._commit_polygon()
                 return
             self.copy_requested.emit(self.compose())
+            return
+        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            # 删除当前选中的标注（可 Ctrl+Z 恢复）
+            self.delete_selected()
             return
         if k == Qt.Key_Z and mods & Qt.ControlModifier:
             self.undo()
@@ -1216,7 +1355,23 @@ class Canvas(QWidget):
             return
 
         if self._tool == "select":
-            if self._select_shape_at(pos):
+            multi_mod = bool(ev.modifiers() & (
+                Qt.ControlModifier | Qt.ShiftModifier))
+            hit = self._select_shape_at(pos)
+            if multi_mod:
+                # Ctrl / Shift 点选：切换封闭图形的布尔运算选集，不拖动
+                if hit and self._selected is not None:
+                    s = self._selected
+                    if s in self._multi:
+                        self._multi.remove(s)
+                    elif (s.kind in CLOSED_TOOLS
+                          or getattr(s, "path", None) is not None):
+                        self._multi.append(s)
+                self._refresh_style_panel()
+                self.update()
+                return
+            self._multi = []
+            if hit:
                 # 选中标注 → 进入拖动
                 self._mode = "dragging_shape"
                 self._drag_shape = self._selected
@@ -1598,6 +1753,29 @@ class Canvas(QWidget):
         p.setBrush(Qt.NoBrush)
         p.drawRect(ir)
 
+        # 布尔运算多选：其余封闭图形用橙色虚线框标识（黄色仍是当前选中）
+        if len(getattr(self, "_multi", ())) > 1:
+            p.save()
+            ml = QPen(QColor(249, 115, 22, 230))
+            ml.setStyle(Qt.DashLine)
+            ml.setWidth(2)
+            p.setPen(ml)
+            p.setBrush(Qt.NoBrush)
+            for ms in self._multi:
+                if ms is self._selected:
+                    continue
+                mbb = self._bbox(ms)
+                if mbb is None:
+                    continue
+                hb = QRect(
+                    int(round(self.off_x + mbb.x() * self.view_scale)),
+                    int(round(self.off_y + mbb.y() * self.view_scale)),
+                    int(round(mbb.width() * self.view_scale)),
+                    int(round(mbb.height() * self.view_scale)),
+                )
+                p.drawRect(hb.adjusted(-3, -3, 3, 3))
+            p.restore()
+
         # 选中标注高亮 + 箭头端点控制柄
         if self._selected:
             bb = (
@@ -1882,7 +2060,21 @@ class Canvas(QWidget):
             tf = QTransform(1, 0, 0, -1, 0, h)
         self.base = self.base.transformed(tf)
 
+        # 布尔结果自带 path：用与 _map_point_f 完全一致的仿射变换映射，
+        # 保证与底图/其它标注严格对齐（含 1px 的像素中心偏移）。
+        if mode == "cw":
+            ptf = QTransform(0, 1, -1, 0, h - 1, 0)
+        elif mode == "ccw":
+            ptf = QTransform(0, -1, 1, 0, 0, w - 1)
+        elif mode == "flip_h":
+            ptf = QTransform(-1, 0, 0, 1, w - 1, 0)
+        else:
+            ptf = QTransform(1, 0, 0, -1, 0, h - 1)
+
         for s in self.shapes:
+            sp = getattr(s, "path", None)
+            if sp is not None and not sp.isEmpty():
+                s.path = ptf.map(sp)
             if s.rect is not None and s.kind in ("rect", "ellipse", "mosaic"):
                 s.rect = self._map_rect(s.rect, mode, w, h)
             if s.start is not None:
