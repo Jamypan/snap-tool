@@ -44,7 +44,9 @@ from PySide6.QtCore import (  # noqa: E402
     QThread,
     Signal,
 )
-from PySide6.QtGui import QAction, QImage, QPixmap  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QAction, QColor, QImage, QPainter, QPixmap,
+)
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QDialog,
@@ -283,8 +285,18 @@ def make_bar_hook(bar: QWidget, method: str):
 
 def save_qimage(img: QImage, path: Path) -> None:
     suffix = path.suffix.lower() or ".png"
-    fmt = "JPG" if suffix in (".jpg", ".jpeg") else "PNG"
-    if not img.save(str(path), fmt):
+    if suffix in (".jpg", ".jpeg"):
+        # VA54：JPG 不支持透明，先把透明区合成白底（PNG 保持真透明）
+        out = QImage(img.size(), QImage.Format_RGB32)
+        out.fill(QColor("#ffffff"))
+        p = QPainter(out)
+        p.drawImage(0, 0, img)
+        p.end()
+        fmt = "JPG"
+    else:
+        out = img
+        fmt = "PNG"
+    if not out.save(str(path), fmt):
         raise OSError(t("保存失败：{path}", path=path))
 
 

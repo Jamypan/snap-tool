@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """授权界面（V53.2）：LicensePanel 可嵌入「关于」窗口，UpgradeDialog 为兼容壳。
 
-基础功能一直免费；7 项高级功能未授权时每天有少量免费次数，用完才提示升级。
+基础功能一直免费；9 项高级功能未授权时每天有少量免费次数，用完才提示升级。
 流程：复制机器码 → 购买页面下单拿激活码（或用邀请码）→ 粘贴 → 本地验签解锁。
 V53.2 起不再有独立升级弹窗：主程序统一打开「关于」窗口的「授权与升级」Tab；
 UpgradeDialog 只保留给旧调用方 / 自测使用，不再作为程序入口。
@@ -31,6 +31,7 @@ BUY_URL = "https://example.com/buy"
 PRO_FEATURES = (
     "滚动长截图", "OCR 取字", "旋转 / 镜像",
     "端点箭头", "透明色与填充透明度", "画布视图放缩", "录屏",
+    "形状裁剪", "智能抠图",
 )
 
 PANEL_QSS = """
@@ -61,7 +62,7 @@ QLabel#result { font-size:11.5px; }
 
 
 class LicensePanel(QWidget):
-    """授权页：7 项功能清单 + 三步激活（未激活）/ 绑定机器码（已激活）。"""
+    """授权页：9 项功能清单 + 三步激活（未激活）/ 绑定机器码（已激活）。"""
 
     license_changed = Signal()
 
@@ -86,7 +87,7 @@ class LicensePanel(QWidget):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(10)
 
-        self._sec = QLabel(t("专业版包含 7 项高级功能"))
+        self._sec = QLabel(t("专业版包含 9 项高级功能"))
         self._sec.setObjectName("secTitle")
         root.addWidget(self._sec)
 
@@ -222,7 +223,7 @@ class LicensePanel(QWidget):
         pro = is_pro()
         self._sec.setText(
             t("专业版功能 · 已全部解锁") if pro
-            else t("专业版包含 7 项高级功能"))
+            else t("专业版包含 9 项高级功能"))
         for lab, name in zip(self._feat_labels, PRO_FEATURES):
             lab.setText(("✓ " if pro else "🔒 ") + t(name))
             lab.setStyleSheet(
@@ -330,7 +331,7 @@ class LicensePanel(QWidget):
     def retranslate_ui(self, _code: str = "") -> None:
         self._sec.setText(
             t("专业版功能 · 已全部解锁") if is_pro()
-            else t("专业版包含 7 项高级功能"))
+            else t("专业版包含 9 项高级功能"))
         for lab, name in zip(self._feat_labels, PRO_FEATURES):
             lab.setText(("✓ " if is_pro() else "🔒 ") + t(name))
         self._input.setPlaceholderText(t("在这里粘贴激活码或邀请码…"))

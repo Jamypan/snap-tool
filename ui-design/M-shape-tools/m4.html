@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>多边形与贝塞尔 · 交互说明</title>
+<link rel="stylesheet" href="_style.css">
+<style>
+  body.doc { background:#f4f2ed; }
+  .grid { display:flex; flex-wrap:wrap; gap:18px; margin-top:24px; }
+  .card { width:536px; background:#fff; border:1px solid #e5dfd3; border-radius:12px; padding:15px 18px 18px; box-shadow:0 4px 14px rgba(80,66,48,.06); }
+  .card h3 { font-size:13.5px; margin-bottom:9px; display:flex; align-items:center; gap:7px; }
+  .card h3 i { font-style:normal; font-size:10px; background:#f97316; color:#fff; border-radius:5px; padding:2px 6px; }
+  .card h3 i.g { background:#e8a33d; }
+  .card h3 i.d { background:#b9b0a3; }
+  .card p { font-size:12.5px; line-height:1.85; color:#6b6660; }
+  .card p b { color:#2b2723; }
+  .mini { background:#fbfaf7; border:1px dashed #e2dbcd; border-radius:10px; padding:8px; height:118px; margin-bottom:4px; }
+</style>
+</head>
+<body class="doc">
+<div class="wrap">
+  <h1>多边形 · 贝塞尔 · 裁剪 · 抠图 · 交互说明</h1>
+  <p class="lede">四个新工具沿用编辑器现有外壳：底部 Dock 加图标，右侧浮动面板调参数。<b>所有图标按钮一律纯图标、不带文字</b>（对齐真实编辑器），悬停才显示工具名称；新功能用橙色图标，高级功能用金色图标 + 右下小圆点。下面按操作顺序拆解关键点。</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3><i>01</i>画多边形</h3>
+      <div class="mini">
+        <svg viewBox="0 0 460 100" width="100%" height="100%">
+          <line x1="0" y1="50" x2="460" y2="50" stroke="#dfe3e8" stroke-width="1" stroke-dasharray="4 3"/>
+          <polyline points="80,70 170,25 270,60 360,30" fill="none" stroke="#f97316" stroke-width="2"/>
+          <circle cx="80" cy="70" r="4" fill="#fff" stroke="#f97316" stroke-width="2"/>
+          <circle cx="170" cy="25" r="4" fill="#fff" stroke="#f97316" stroke-width="2"/>
+          <circle cx="270" cy="60" r="4" fill="#fff" stroke="#f97316" stroke-width="2"/>
+          <circle cx="360" cy="30" r="7" fill="none" stroke="#0a84ff" stroke-width="2"/>
+        </svg>
+      </div>
+      <p><b>逐点点击</b>放下顶点，<b>双击 / 回到起点 / 回车</b>闭合。闭合后才可裁剪。Esc 放弃当前多边形。</p>
+    </div>
+
+    <div class="card">
+      <h3><i>02</i>像 AI 那样拖点</h3>
+      <div class="mini">
+        <svg viewBox="0 0 460 100" width="100%" height="100%">
+          <path d="M70 70 L200 25 L330 70 Z" fill="#f97316" fill-opacity="0.13" stroke="#f97316" stroke-width="2"/>
+          <rect x="194" y="19" width="12" height="12" fill="#f97316" stroke="#fff" stroke-width="2"/>
+          <line x1="200" y1="25" x2="246" y2="2" stroke="#0a84ff" stroke-width="1.2" stroke-dasharray="3 2"/>
+        </svg>
+      </div>
+      <p>每个顶点都是<b>可拖动的锚点</b>，位置随时改，不重画。选中点后可设<b>平滑 / 尖角</b>，控制拐角是圆润还是尖锐。</p>
+    </div>
+
+    <div class="card">
+      <h3><i class="g">03</i>边转贝塞尔曲线</h3>
+      <div class="mini">
+        <svg viewBox="0 0 460 100" width="100%" height="100%">
+          <path d="M60 75 C 160 5, 300 5, 400 75" fill="none" stroke="#f97316" stroke-width="2"/>
+          <rect x="54" y="69" width="12" height="12" fill="#fff" stroke="#f97316" stroke-width="2"/>
+          <rect x="394" y="69" width="12" height="12" fill="#fff" stroke="#f97316" stroke-width="2"/>
+          <circle cx="160" cy="5" r="4" fill="#fff" stroke="#0a84ff" stroke-width="2"/>
+          <circle cx="300" cy="5" r="4" fill="#fff" stroke="#0a84ff" stroke-width="2"/>
+          <line x1="60" y1="75" x2="160" y2="5" stroke="#7cc4ff" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <line x1="400" y1="75" x2="300" y2="5" stroke="#7cc4ff" stroke-width="1.2" stroke-dasharray="3 2"/>
+        </svg>
+      </div>
+      <p>双击某条边把它<b>切成曲线</b>，边两端出现控制柄；拖控制柄调曲率，拖锚点定位置。可单条转，也可一键「所有边转曲线」。</p>
+    </div>
+
+    <div class="card">
+      <h3><i class="g">04</i>按形状裁剪</h3>
+      <div class="mini">
+        <svg viewBox="0 0 460 100" width="100%" height="100%">
+          <rect x="0" y="0" width="460" height="100" fill="#d9dde2"/>
+          <ellipse cx="230" cy="50" rx="120" ry="42" fill="#6fa3bf"/>
+          <ellipse cx="230" cy="50" rx="120" ry="42" fill="none" stroke="#f97316" stroke-width="2" stroke-dasharray="5 3"/>
+        </svg>
+      </div>
+      <p>选中<b>任意封闭区域</b>（矩形 / 椭圆 / 多边形 / 贝塞尔），选<b>保留内部</b>或<b>保留外部</b>，应用后去掉的部分变透明（棋盘格）。</p>
+    </div>
+
+    <div class="card">
+      <h3><i class="d">05</i>智能抠图</h3>
+      <div class="mini">
+        <svg viewBox="0 0 460 100" width="100%" height="100%">
+          <rect x="0" y="0" width="460" height="100" fill="#d9dde2"/>
+          <ellipse cx="230" cy="52" rx="52" ry="42" fill="#c98b3f"/>
+          <circle cx="212" cy="46" r="4" fill="#1c1c1e"/><circle cx="248" cy="46" r="4" fill="#1c1c1e"/>
+          <path d="M215 68 q15 12 30 0" stroke="#7a4b2a" stroke-width="2" fill="none"/>
+        </svg>
+      </div>
+      <p>点<b>一键自动抠图</b>分离主体与背景；不满意用<b>保留 / 擦除笔刷</b>手动补，最后细化边缘、去白边。</p>
+    </div>
+
+    <div class="card">
+      <h3><i class="d">06</i>保存透明</h3>
+      <div class="mini" style="display:flex;align-items:center;justify-content:center;gap:10px">
+        <span style="font-size:11.5px;border:1px solid #e9e4dc;border-radius:6px;padding:5px 9px;background:#fff">PNG ✓ 保透明</span>
+        <span style="font-size:11.5px;border:1px solid #e9e4dc;border-radius:6px;padding:5px 9px;background:#fff;color:#a39a90">JPG → 填白</span>
+      </div>
+      <p>透明区域只有<b>存成 PNG</b> 才保留；存 JPG 会填白。裁剪、抠图都在本机做，不联网、不上传图片。</p>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>说明：</b>本稿是静态界面，控件不可实际操作；图片与锚点均为示意。<br>
+    <b>范围：</b>这三个工具放在窗口化编辑器里（截屏后的编辑窗口）；裁剪依据「所有封闭区域」，意味着现有的矩形 / 椭圆标注也能直接拿来裁剪。<br>
+    <b>已定：</b>① 自动抠图用本机算法（不联网）；② 裁剪 / 抠图归为高级功能，在 Dock 上显示为金色图标 + 右下小圆点。<br>
+    <b>图标规范：</b>顶栏与 Dock 的按钮全部为纯图标、无任何文字标签，鼠标悬停显示工具名；选中态橙色高亮，高级功能金色标识。右侧面板为文字控件，不在其列。
+  </div>
+</div>
+</body>
+</html>

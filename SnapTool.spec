@@ -61,6 +61,8 @@ hiddenimports += [
     'rapidocr',
     'onnxruntime',
     'cv2',
+    'matting',
+    'numpy',
     'pyclipper',
     'shapely',
     'omegaconf',

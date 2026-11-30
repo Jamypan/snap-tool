@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>多边形绘制 · 节点可拖 + 贝塞尔</title>
+<link rel="stylesheet" href="_style.css">
+</head>
+<body class="scene">
+<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7H5V3"/><path d="M5 7a8 8 0 1 1-1 7"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 7h4V3"/><path d="M19 7a8 8 0 1 0 1 7"/></symbol>
+<symbol id="i-rotcw" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 1 6"/><path d="M20 3v5h-5"/></symbol>
+<symbol id="i-rotccw" viewBox="0 0 24 24"><path d="M4 8a8 8 0 1 1-1 6"/><path d="M4 3v5h5"/></symbol>
+<symbol id="i-fliph" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7L4 12l4 5M16 7l4 5-4 5"/></symbol>
+<symbol id="i-flipv" viewBox="0 0 24 24"><path d="M3 12h18"/><path d="M7 8l5-4 5 4M7 16l5 4 5-4"/></symbol>
+<symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/></symbol>
+<symbol id="i-actual" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3l14 8-6 1.5L10.5 19z"/></symbol>
+<symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/></symbol>
+<symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+<symbol id="i-polygon" viewBox="0 0 24 24"><path d="M12 3l9 7-3.5 11h-11L3 10z"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/></symbol>
+<symbol id="i-cutout" viewBox="0 0 24 24"><path d="M5 20l8-8"/><path d="M16 3v3M16 12v3M12.5 7.5h3M19.5 7.5h-3M13.2 4.7l1.9 1.9M18.9 10.3l1.9 1.9"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19L19 5M12 5h7v7"/></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 18c2-6 4-9 6-9s2 4 4 4 4-5 6-7"/></symbol>
+<symbol id="i-mosaic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8 19h8"/></symbol>
+</defs></svg>
+<div class="frame">
+  <div class="editor">
+
+    <!-- 顶栏：沿用编辑器 54px 工具行 -->
+    <div class="topbar">
+      <div class="seg">
+        <button title="撤销"><svg class="ico"><use href="#i-undo"/></svg></button><button title="重做"><svg class="ico"><use href="#i-redo"/></svg></button>
+      </div>
+      <div class="seg">
+        <button title="顺旋"><svg class="ico"><use href="#i-rotcw"/></svg></button><button title="逆旋"><svg class="ico"><use href="#i-rotccw"/></svg></button><button title="左右"><svg class="ico"><use href="#i-fliph"/></svg></button><button title="上下"><svg class="ico"><use href="#i-flipv"/></svg></button>
+      </div>
+      <div class="spacer"></div>
+      <div class="act" title="放大"><svg class="ico sm"><use href="#i-zoom"/></svg></div>
+      <div class="act" title="实际大小"><svg class="ico sm"><use href="#i-actual"/></svg></div>
+      <button class="act hot" title="复制"><svg class="ico"><use href="#i-copy"/></svg></button>
+      <div class="winctl"><i>—</i><i>□</i><i>×</i></div>
+    </div>
+
+    <div class="canvas">
+      <!-- 示意图片：一张风景照 -->
+      <svg class="stage" viewBox="0 0 1140 646" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#8ec5e8"/><stop offset="1" stop-color="#e8d9c0"/>
+          </linearGradient>
+          <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#6fa3bf"/><stop offset="1" stop-color="#4a7c99"/>
+          </linearGradient>
+        </defs>
+        <rect x="150" y="70" width="660" height="470" fill="url(#sky)"/>
+        <rect x="150" y="360" width="660" height="180" fill="url(#sea)"/>
+        <circle cx="600" cy="250" r="46" fill="#f6d365" opacity="0.9"/>
+        <path d="M150 360 L300 250 L420 330 L560 210 L700 330 L810 250 L810 360 Z" fill="#6b7b83" opacity="0.85"/>
+        <path d="M150 360 L260 300 L360 360 Z M520 360 L640 280 L760 360 Z" fill="#55636b" opacity="0.9"/>
+        <!-- 多边形：3 条直边 + 1 条已转贝塞尔的曲边 -->
+        <path d="M300 160 C 420 90, 560 100, 690 165 L 720 340 L 300 340 Z"
+              fill="#f97316" fill-opacity="0.13" stroke="#f97316" stroke-width="2.2"/>
+        <!-- 曲边的两条控制线（选中锚点 A） -->
+        <line x1="300" y1="160" x2="360" y2="90" stroke="#7cc4ff" stroke-width="1.3" stroke-dasharray="3 2"/>
+        <line x1="690" y1="165" x2="630" y2="90" stroke="#7cc4ff" stroke-width="1.3" stroke-dasharray="3 2"/>
+        <circle cx="360" cy="90" r="4.5" fill="#fff" stroke="#0a84ff" stroke-width="2"/>
+        <circle cx="630" cy="90" r="4.5" fill="#fff" stroke="#0a84ff" stroke-width="2"/>
+        <!-- 锚点 -->
+        <rect x="293" y="153" width="14" height="14" fill="#fff" stroke="#f97316" stroke-width="2.4"/>
+        <rect x="683" y="158" width="14" height="14" fill="#fff" stroke="#f97316" stroke-width="2.4"/>
+        <rect x="713" y="333" width="14" height="14" fill="#fff" stroke="#f97316" stroke-width="2.4"/>
+        <rect x="293" y="333" width="14" height="14" fill="#f97316" stroke="#fff" stroke-width="2"/>
+      </svg>
+
+      <div class="tag" style="left:352px; top:74px">控制柄 · 拖动改曲率</div>
+      <div class="tag dark" style="left:114px; top:150px">锚点可自由拖动</div>
+
+      <!-- 右侧样式面板 -->
+      <div class="panel">
+        <div class="ph">多边形 <i>选中</i></div>
+        <div class="lab">填充</div>
+        <div class="swatch">
+          <span class="sw on" style="background:#f97316"></span>
+          <span class="sw" style="background:#0a84ff"></span>
+          <span class="sw" style="background:#34c759"></span>
+          <span class="sw" style="background:#1c1c1e"></span>
+          <span class="sw" style="background:#ffffff"></span>
+        </div>
+        <div class="valrow"><span>填充透明度</span><span>13%</span></div>
+        <input type="range" min="0" max="100" value="13">
+        <div class="lab">边类型</div>
+        <div class="row">
+          <div class="chip">直线</div>
+          <div class="chip on">曲线</div>
+        </div>
+        <div class="lab">节点类型（选中点 A）</div>
+        <div class="row">
+          <div class="chip on">平滑</div>
+          <div class="chip">尖角</div>
+        </div>
+        <div class="hintline">拖动白色锚点改位置；拖动蓝色控制柄改曲率。双击边可在直线 / 曲线间切换。</div>
+        <button class="bigbtn">所有边转为曲线</button>
+        <button class="bigbtn ghost">还原为直线</button>
+      </div>
+
+      <!-- 底部 Dock -->
+      <div class="dock">
+        <button title="选择"><svg class="ico"><use href="#i-select"/></svg></button>
+        <button title="矩形"><svg class="ico"><use href="#i-rect"/></svg></button>
+        <button title="椭圆"><svg class="ico"><use href="#i-ellipse"/></svg></button>
+        <button class="on new" title="多边形"><svg class="ico"><use href="#i-polygon"/></svg></button>
+        <button class="new pro" title="裁剪"><svg class="ico"><use href="#i-clip"/></svg></button>
+        <button class="new pro" title="抠图"><svg class="ico"><use href="#i-cutout"/></svg></button>
+        <button title="箭头"><svg class="ico"><use href="#i-arrow"/></svg></button>
+        <button title="直线"><svg class="ico"><use href="#i-line"/></svg></button>
+        <button title="画笔"><svg class="ico"><use href="#i-pen"/></svg></button>
+        <button title="马赛克"><svg class="ico"><use href="#i-mosaic"/></svg></button>
+        <button title="文字"><svg class="ico"><use href="#i-text"/></svg></button>
+        <div class="sep"></div>
+        <button title="撤销"><svg class="ico"><use href="#i-undo"/></svg></button>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

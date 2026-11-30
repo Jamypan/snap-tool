@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
+
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
@@ -29,6 +31,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QTransform,
 )
@@ -50,11 +53,13 @@ from snapeditor import (
     ARROW_HANDLE_HIT,
     ARROW_HANDLE_R,
     ARROW_MIN_LEN,
+    CLOSED_TOOLS,
     DEFAULT_PEN,
     FONT_SIZE,
     HANDLE_SIZE,
     MIN_SELECT,
     OcrLayer,
+    polygon_path,
     OcrPanel,
     PEN_WIDTH,
     pen_smooth_min_step,
@@ -172,6 +177,18 @@ class Canvas(QWidget):
         self._rotate_base_angle = 0.0
         self._rotate_start_pos = QPoint()
         self._rotate_center = QPointF()
+
+        # VA54：多边形锚点 / 贝塞尔控制柄拖动
+        self._poly_vertex: tuple[Shape, int] | None = None
+        self._poly_handle: tuple[Shape, int, int] | None = None
+        self._poly_active_vertex = -1      # 样式面板「平滑 / 尖角」作用的锚点
+        # VA54：裁剪 / 抠图参数与状态
+        self._clip_keep = True
+        self._clip_feather = 0
+        self._matte_brush = "keep"      # keep | erase
+        self._matte_size = 26
+        self._matte_smooth = 3
+        self._matte_active = False      # 已完成一键抠图，笔刷修正可用
 
         # 视图变换：把物理图像坐标映射到画布像素
         self.view_scale = 1.0
@@ -355,14 +372,34 @@ class Canvas(QWidget):
         ns.pen_arrow_start = bool(getattr(s, "pen_arrow_start", False))
         ns.pen_arrow_end = bool(getattr(s, "pen_arrow_end", False))
         ns.angle = float(getattr(s, "angle", 0.0) or 0.0)
+        ns.closed = bool(getattr(s, "closed", True))
+        ns.smooth_flags = [bool(x) for x in getattr(s, "smooth_flags", [])]
+        ns.curved_edges = {
+            int(i): (QPointF(c[0]), QPointF(c[1]))
+            for i, c in (getattr(s, "curved_edges", {}) or {}).items()
+            if c and len(c) == 2
+        }
         return ns
 
     # ------------------------------------------------------------ 工具 / 样式
     def _set_tool(self, key: str) -> None:
         self._tool = key
+        # VA54：切换工具时放弃未闭合的多边形草稿
+        if self._mode == "polydrawing":
+            self._draft = None
+            self._mode = "idle"
         # 马赛克没有可调样式：切到马赛克工具时立刻收起已打开的样式面板
         if key == "mosaic":
             self.style_panel.hide()
+        elif key in ("polygon", "clip", "matte"):
+            # 三个新工具都有专属面板；裁剪 / 抠图用底图，先取消标注选中
+            if key in ("clip", "matte"):
+                self._selected = None
+            self._refresh_style_panel()
+            self._place_style_panel()
+            self.style_panel.show()
+            self.style_panel.raise_()
+            self.update()
 
     def _style_panel_allowed(self) -> bool:
         """马赛克不需要样式面板：马赛克工具激活或选中马赛克标注时都不显示。"""
@@ -399,7 +436,8 @@ class Canvas(QWidget):
             "pen_arrow_start": self._pen_arrow_start,
             "pen_arrow_end": self._pen_arrow_end,
         }
-        self.style_panel.set_state(self._selected, defaults)
+        self.style_panel.set_state(self._selected, defaults,
+                                   tool=getattr(self, "_tool", None))
 
     def _right_inset(self) -> int:
         """右侧样式面板占用的宽度（面板可见时画布要让开）。"""
@@ -419,6 +457,59 @@ class Canvas(QWidget):
     def _apply_style(self, changes: dict) -> None:
         target = self._selected
         for key, value in changes.items():
+            # VA54：功能按钮 / 参数键（先处理，不写进 Shape）
+            if key == "clip_tool":
+                self._set_tool(str(value))
+                self.toolbar._on_tool(str(value))
+                continue
+            if key == "clip_keep":
+                self._clip_keep = bool(value)
+                continue
+            if key == "clip_feather":
+                self._clip_feather = int(value)
+                continue
+            if key == "clip_apply":
+                self.apply_clip()
+                continue
+            if key == "clip_undo":
+                self.undo_clip()
+                continue
+            if key == "matte_auto":
+                self.auto_matte()
+                continue
+            if key == "matte_brush":
+                self._matte_brush = str(value)
+                continue
+            if key == "matte_size":
+                self._matte_size = int(value)
+                continue
+            if key == "matte_refine":
+                self.refine_matte("refine")
+                continue
+            if key == "matte_dewhite":
+                self.refine_matte("dewhite")
+                continue
+            if key == "matte_smooth":
+                self._matte_smooth = int(value)
+                if self._matte_active:
+                    import matting
+                    self.base = matting.smooth_edges(self.base, self._matte_smooth)
+                    self.update()
+                continue
+            if key == "matte_done":
+                self.finish_matte()
+                continue
+            if key in ("poly_smooth", "poly_sharp"):
+                idx = self._poly_active_vertex
+                if idx >= 0:
+                    self.set_poly_smooth(idx, key == "poly_smooth")
+                continue
+            if key == "poly_all_curve":
+                self.curve_all_poly_edges(True)
+                continue
+            if key == "poly_all_line":
+                self.curve_all_poly_edges(False)
+                continue
             if target is not None:
                 if key == "color":
                     target.color = QColor(value)
@@ -520,7 +611,7 @@ class Canvas(QWidget):
             return QRect(s.rect)
         if s.kind in ("arrow", "line") and s.start and s.end:
             return QRect(s.start, s.end).normalized()
-        if s.kind == "pen" and len(s.points) >= 2:
+        if s.kind in ("pen", "polygon") and len(s.points) >= 2:
             r = QRect(s.points[0], s.points[0])
             for p in s.points:
                 r = r.united(QRect(p, p))
@@ -560,6 +651,14 @@ class Canvas(QWidget):
                     return True
             elif s.kind == "pen":
                 if self._near_any_seg(pos, s.points, tol):
+                    self._selected = s
+                    self._on_select_changed()
+                    return True
+            elif s.kind == "polygon":
+                pts = list(s.points)
+                if pts and getattr(s, "closed", True):
+                    pts.append(pts[0])
+                if len(pts) >= 2 and self._near_any_seg(pos, pts, tol):
                     self._selected = s
                     self._on_select_changed()
                     return True
@@ -606,6 +705,115 @@ class Canvas(QWidget):
                 if d.x() * d.x() + d.y() * d.y() <= r2:
                     return (s, which)
         return None
+
+    # ------------------------------------------------------------ VA54 多边形锚点
+    def _poly_candidates(self) -> list[Shape]:
+        cands: list[Shape] = []
+        if self._selected is not None and self._selected.kind == "polygon":
+            cands.append(self._selected)
+        cands += [s for s in reversed(self.shapes)
+                  if s.kind == "polygon" and s is not self._selected]
+        return cands
+
+    def _poly_hit_vertex(self, pos: QPoint):
+        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
+        for s in self._poly_candidates():
+            for i, pt in enumerate(s.points):
+                if self._dist_to_seg(pos, pt, pt) <= r:
+                    return (s, i)
+        return None
+
+    @staticmethod
+    def _poly_default_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
+        """边的默认控制点：先沿边均匀分布，拖控制柄再改曲率。"""
+        pts = s.points
+        n = len(pts)
+        j = (i + 1) % n
+        a, b = QPointF(pts[i]), QPointF(pts[j])
+        d = b - a
+        return (a + d / 3.0, a + d * 2.0 / 3.0)
+
+    @staticmethod
+    def _poly_smooth_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
+        """平滑节点的控制点：用相邻点切线（Catmull-Rom 近似）。"""
+        pts = s.points
+        n = len(pts)
+        p0 = QPointF(pts[(i - 1) % n])
+        p1 = QPointF(pts[i])
+        p2 = QPointF(pts[(i + 1) % n])
+        p3 = QPointF(pts[(i + 2) % n])
+        return (p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0)
+
+    def _poly_controls(self, s: Shape, i: int) -> tuple[QPointF, QPointF]:
+        ctrl = (getattr(s, "curved_edges", {}) or {}).get(i)
+        if ctrl and len(ctrl) == 2:
+            return (QPointF(ctrl[0]), QPointF(ctrl[1]))
+        return self._poly_default_controls(s, i)
+
+    def _poly_hit_handle(self, pos: QPoint):
+        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
+        for s in self._poly_candidates():
+            edges = getattr(s, "curved_edges", {}) or {}
+            for i in sorted(edges):
+                for which, pt in enumerate(self._poly_controls(s, i)):
+                    if self._dist_to_seg(pos, pt, pt) <= r:
+                        return (s, i, which)
+        return None
+
+    def _poly_hit_edge(self, pos: QPoint):
+        """双击边：返回多边形与最靠近的边序号。"""
+        tol = max(8, SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3))
+        best = None
+        best_d = tol + 1
+        for s in self._poly_candidates():
+            n = len(s.points)
+            count = n if getattr(s, "closed", True) else n - 1
+            for i in range(count):
+                a = s.points[i]
+                b = s.points[(i + 1) % n]
+                d = self._dist_to_seg(pos, a, b)
+                if d < best_d:
+                    best_d, best = d, (s, i)
+        return best
+
+    def set_poly_smooth(self, index: int, smooth: bool) -> bool:
+        """样式面板：把第 index 个锚点设为平滑 / 尖角。"""
+        s = self._selected
+        if s is None or s.kind != "polygon" or index < 0 or index >= len(s.points):
+            return False
+        flags = list(getattr(s, "smooth_flags", []) or [])
+        while len(flags) < len(s.points):
+            flags.append(False)
+        flags[index] = bool(smooth)
+        s.smooth_flags = flags
+        n = len(s.points)
+        for e in ((index - 1) % n, index):
+            if smooth:
+                s.curved_edges[e] = self._poly_smooth_controls(s, e)
+            elif not flags[e] and not flags[(e + 1) % n]:
+                s.curved_edges.pop(e, None)
+        self.update()
+        return True
+
+    def curve_poly_edge(self, s: Shape, index: int, on: bool = True) -> bool:
+        """双击边 / 面板按钮：把一条边转成曲线或还原直线。"""
+        if s is None or s.kind != "polygon" or not s.points:
+            return False
+        if on:
+            s.curved_edges[index] = self._poly_default_controls(s, index)
+        else:
+            s.curved_edges.pop(index, None)
+        self.update()
+        return True
+
+    def curve_all_poly_edges(self, on: bool = True) -> bool:
+        s = self._selected
+        if s is None or s.kind != "polygon" or not s.points:
+            return False
+        n = len(s.points)
+        for i in range(n if getattr(s, "closed", True) else n - 1):
+            self.curve_poly_edge(s, i, on)
+        return True
 
     # ------------------------------------------------------------ 形状四角
     def _selected_corner_rect(self) -> QRect | None:
@@ -685,6 +893,11 @@ class Canvas(QWidget):
             "end": QPoint(s.end) if s.end else None,
             "points": list(s.points) if s.points else [],
             "pos": QPoint(s.pos) if s.pos else None,
+            "curved_edges": {
+                i: (QPointF(c[0]), QPointF(c[1]))
+                for i, c in (getattr(s, "curved_edges", {}) or {}).items()
+            },
+            "smooth_flags": list(getattr(s, "smooth_flags", []) or []),
         }
 
     @staticmethod
@@ -696,6 +909,13 @@ class Canvas(QWidget):
             s.end += delta
         elif s.kind == "pen" and s.points:
             s.points = [p + delta for p in s.points]
+        elif s.kind == "polygon" and s.points:
+            d = QPointF(delta)
+            s.points = [p + delta for p in s.points]
+            s.curved_edges = {
+                i: (c[0] + d, c[1] + d)
+                for i, c in (getattr(s, "curved_edges", {}) or {}).items()
+            }
         elif s.kind == "text" and s.pos:
             s.pos += delta
 
@@ -711,6 +931,10 @@ class Canvas(QWidget):
             s.points = list(snap["points"])
         if snap.get("pos") is not None:
             s.pos = QPoint(snap["pos"])
+        if "curved_edges" in snap and s.kind == "polygon":
+            s.curved_edges = dict(snap["curved_edges"])
+        if "smooth_flags" in snap and s.kind == "polygon":
+            s.smooth_flags = list(snap["smooth_flags"])
 
     # ------------------------------------------------------------ 文字工具
     def _begin_text(self, ipos: QPoint, existing: Shape | None = None) -> None:
@@ -804,9 +1028,19 @@ class Canvas(QWidget):
             super().keyPressEvent(ev)
             return
         if k == Qt.Key_Escape:
+            # VA54：画多边形时 Esc 只放弃草稿，不关闭编辑器
+            if self._mode == "polydrawing":
+                self._draft = None
+                self._mode = "idle"
+                self.update()
+                return
             self.close_requested.emit()
             return
         if k in (Qt.Key_Return, Qt.Key_Enter):
+            # VA54：多边形逐点绘制时回车闭合，不触发复制
+            if self._mode == "polydrawing":
+                self._commit_polygon()
+                return
             self.copy_requested.emit(self.compose())
             return
         if k == Qt.Key_Z and mods & Qt.ControlModifier:
@@ -817,6 +1051,53 @@ class Canvas(QWidget):
             return
         super().keyPressEvent(ev)
 
+    # ------------------------------------------------------------ VA54 交互落地
+    def _commit_polygon(self) -> None:
+        """把逐点草稿闭合提交进标注列表（Ctrl+Z 可撤销）。"""
+        d = self._draft
+        self._draft = None
+        self._mode = "idle"
+        if d is not None and d.kind == "polygon" and len(d.points) >= 3:
+            if d.points[0] == d.points[-1]:
+                d.points.pop()
+            d.closed = True
+            d.smooth_flags = [False] * len(d.points)
+            self.shapes.append(d)
+            self._op_stack.append("shape")
+            self._selected = d
+        self._on_select_changed()
+        self.update()
+
+    def _poly_click(self, pos: QPoint) -> None:
+        """多边形工具：逐点放顶点；点回起点或足够多点时闭合。"""
+        d = self._draft
+        if d is None or d.kind != "polygon":
+            d = Shape(kind="polygon", color=QColor(self._color),
+                      width=self._width, line_style=self._line_style,
+                      fill_color=QColor(10, 132, 255, 60))
+            d.points = []
+            d.smooth_flags = []
+            d.closed = True
+            self._draft = d
+            self._mode = "polydrawing"
+        pts = d.points
+        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
+        if len(pts) >= 3 and self._dist_to_seg(pos, pts[0], pts[0]) <= r:
+            self._commit_polygon()
+            return
+        pts.append(QPoint(pos))
+        self.update()
+
+    def _matte_paint(self, pos: QPoint) -> None:
+        """抠图笔刷：本机改 alpha，保留 / 擦除。"""
+        if not self._matte_active:
+            return
+        import matting
+        self.base = matting.brush_alpha(
+            self.base, pos.x(), pos.y(), self._matte_size,
+            255 if self._matte_brush == "keep" else 0)
+        self.update()
+
     # ------------------------------------------------------------ 鼠标
     def mouseDoubleClickEvent(self, ev) -> None:
         if self._ocr_active():
@@ -824,6 +1105,20 @@ class Canvas(QWidget):
         pos = self._to_image(ev.position().toPoint())
         if ev.button() != Qt.LeftButton:
             return
+        # VA54：双击闭合正在画的多边形
+        if self._mode == "polydrawing":
+            self._commit_polygon()
+            return
+        # VA54：双击多边形的一条边，把它转成贝塞尔曲线
+        if self._tool == "select":
+            hit = self._poly_hit_edge(pos)
+            if hit:
+                s, edge_index = hit
+                if s is not self._selected:
+                    self._selected = s
+                    self._on_select_changed()
+                self.curve_poly_edge(s, edge_index, True)
+                return
         if self._selected is not None and self._selected.kind == "text":
             if self._bbox(self._selected).contains(pos):
                 self._selected = self._selected
@@ -852,6 +1147,28 @@ class Canvas(QWidget):
         pos = self._to_image(ev.position().toPoint())
         if ev.button() != Qt.LeftButton:
             return
+
+        # VA54：多边形控制柄 / 锚点（选择态下优先于整体拖动）
+        if self._tool == "select":
+            ph = self._poly_hit_handle(pos)
+            if ph:
+                s, edge_index, which = ph
+                self._selected = s
+                self._poly_handle = (s, edge_index, which)
+                self._mode = "poly_handle"
+                self.setCursor(Qt.SizeAllCursor)
+                self._on_select_changed()
+                return
+            pv = self._poly_hit_vertex(pos)
+            if pv:
+                s, index = pv
+                self._selected = s
+                self._poly_active_vertex = index
+                self._poly_vertex = (s, index)
+                self._mode = "poly_vertex"
+                self.setCursor(Qt.SizeAllCursor)
+                self._on_select_changed()
+                return
 
         # 箭头端点控制柄优先
         hit = self._hit_arrow_endpoint(pos, selected_only=self._selected is not None)
@@ -892,6 +1209,23 @@ class Canvas(QWidget):
             self._begin_text(pos)
             return
 
+        # VA54：多边形逐点绘制
+        if self._tool == "polygon":
+            self._poly_click(pos)
+            return
+        # VA54：裁剪工具——点选一个封闭区域作为裁剪依据
+        if self._tool == "clip":
+            self._select_shape_at(pos)
+            if self._selected is not None and self._selected.kind not in CLOSED_TOOLS:
+                self._selected = None
+                self._on_select_changed()
+            return
+        # VA54：抠图笔刷
+        if self._tool == "matte":
+            self._matte_active = True
+            self._matte_paint(pos)
+            return
+
         # 绘图工具：新建标注
         self._draft = Shape(
             kind=self._tool,
@@ -924,6 +1258,38 @@ class Canvas(QWidget):
             self.update()
             return
         pos = self._to_image(ev.position().toPoint())
+
+        # VA54：拖多边形锚点
+        if self._mode == "poly_vertex" and self._poly_vertex:
+            s, index = self._poly_vertex
+            if 0 <= index < len(s.points):
+                s.points[index] = QPoint(pos)
+                flags = getattr(s, "smooth_flags", []) or []
+                if index < len(flags) and flags[index]:
+                    n = len(s.points)
+                    for e in ((index - 1) % n, index):
+                        s.curved_edges[e] = self._poly_smooth_controls(s, e)
+            self._repaint()
+            return
+        # VA54：拖贝塞尔控制柄
+        if self._mode == "poly_handle" and self._poly_handle:
+            s, edge_index, which = self._poly_handle
+            c0, c1 = self._poly_controls(s, edge_index)
+            if which == 0:
+                c0 = QPointF(pos)
+            else:
+                c1 = QPointF(pos)
+            s.curved_edges[edge_index] = (c0, c1)
+            self._repaint()
+            return
+        # VA54：抠图笔刷拖动
+        if self._tool == "matte" and (ev.buttons() & Qt.LeftButton):
+            self._matte_paint(pos)
+            return
+        if self._mode == "polydrawing":
+            self._poly_cursor = QPoint(pos)
+            self.update()
+            return
 
         if self._mode == "rotating_shape" and self._rotating_shape is not None:
             self._apply_shape_rotate(
@@ -1029,6 +1395,12 @@ class Canvas(QWidget):
             elif s.kind == "pen":
                 if self._near_any_seg(pos, s.points, tol):
                     return True
+            elif s.kind == "polygon":
+                pts = list(s.points)
+                if pts and getattr(s, "closed", True):
+                    pts.append(pts[0])
+                if len(pts) >= 2 and self._near_any_seg(pos, pts, tol):
+                    return True
         return False
 
     def mouseReleaseEvent(self, ev) -> None:
@@ -1040,6 +1412,15 @@ class Canvas(QWidget):
             self._set_tool(self._tool)
             ev.accept()
             return
+        # VA54：锚点 / 控制柄拖动收尾
+        if self._mode in ("poly_vertex", "poly_handle"):
+            self._mode = "idle"
+            self._poly_vertex = None
+            self._poly_handle = None
+            self._place_style_panel()
+            self.update()
+            return
+
         if self._mode == "drawing" and self._draft:
             d = self._draft
             keep = False
@@ -1158,6 +1539,20 @@ class Canvas(QWidget):
             p.drawRoundedRect(ir.adjusted(-grow, -grow + 10, grow, grow + 12), 12, 12)
         p.restore()
 
+        # VA54：透明区域棋盘格（裁剪 / 抠图后能看到透明部分）
+        if not hasattr(self, "_checker_tile"):
+            tile = QPixmap(20, 20)
+            tile.fill(QColor("#f6f3ee"))
+            tp = QPainter(tile)
+            tp.fillRect(QRect(0, 0, 10, 10), QColor("#dedad2"))
+            tp.fillRect(QRect(10, 10, 10, 10), QColor("#dedad2"))
+            tp.end()
+            self._checker_tile = tile
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.drawTiledPixmap(ir, self._checker_tile)
+        p.restore()
+
         # 截图底图（缩放、letterbox）
         p.save()
         p.translate(self.off_x, self.off_y)
@@ -1208,11 +1603,52 @@ class Canvas(QWidget):
 
             # 选中矩形 / 椭圆的四角控制柄（屏幕像素固定大小，不随放缩变粗）
             paint_shape_corner_handles(p, self._shape_corner_points())
+            # VA54：多边形锚点（橙色方块）与贝塞尔控制柄（蓝色圆点）
+            if self._selected.kind == "polygon":
+                s = self._selected
+                r = 5
+                p.setPen(QPen(QColor("#f97316"), 2))
+                p.setBrush(QBrush(QColor("#ffffff")))
+                for pt in s.points:
+                    sp = self._to_screen(pt)
+                    p.drawRect(QRectF(sp.x() - r, sp.y() - r, 2 * r, 2 * r))
+                cp = QPen(QColor(10, 132, 255), 1)
+                cp.setStyle(Qt.DashLine)
+                p.setPen(cp)
+                p.setBrush(Qt.NoBrush)
+                for i in sorted((getattr(s, "curved_edges", {}) or {}).keys()):
+                    c0, c1 = self._poly_controls(s, i)
+                    a = self._to_screen(s.points[i])
+                    b = self._to_screen(s.points[(i + 1) % len(s.points)])
+                    s0 = self._to_screen(c0.toPoint())
+                    s1 = self._to_screen(c1.toPoint())
+                    p.drawLine(a, s0)
+                    p.drawLine(b, s1)
+                    p.setPen(QPen(QColor(10, 132, 255), 2))
+                    p.setBrush(QBrush(QColor(10, 132, 255)))
+                    for h in (s0, s1):
+                        p.drawEllipse(QRectF(h.x() - 5, h.y() - 5, 10, 10))
+                    p.setPen(cp)
+                    p.setBrush(Qt.NoBrush)
             # 旋转柄：矩形 / 椭圆 / 文字通用，画布放缩后仍是固定屏幕大小
             paint_shape_rotate_handle(
                 p, self._selected, self._rotate_handle_dist(),
                 map_point=self._to_screen,
             )
+
+        # VA54：多边形逐点绘制时的预览线
+        if self._mode == "polydrawing" and self._draft and self._draft.points:
+            p.save()
+            pen = QPen(QColor("#f97316"), 2)
+            pen.setStyle(Qt.DashLine)
+            p.setPen(pen)
+            pts = self._draft.points
+            for a, b in zip(pts, pts[1:]):
+                p.drawLine(self._to_screen(a), self._to_screen(b))
+            cur = getattr(self, "_poly_cursor", None)
+            if cur is not None:
+                p.drawLine(self._to_screen(pts[-1]), self._to_screen(cur))
+            p.restore()
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         self._fit()
@@ -1453,6 +1889,100 @@ class Canvas(QWidget):
         self._fit()
         self._place_toolbar()
         self.update()
+
+    # ------------------------------------------------------------ VA54 裁剪 / 抠图
+    def _push_image_snapshot(self) -> None:
+        """整图变换（裁剪 / 抠图）进撤销栈，Ctrl+Z 可恢复。"""
+        self._commit_text()
+        self._draft = None
+        self._mode = "idle"
+        self._selected = None
+        self.style_panel.hide()
+        self._transform_snapshots.append(
+            (self.base.copy(), [self._clone(s) for s in self.shapes])
+        )
+        self._op_stack.append("transform")
+
+    def apply_clip(self) -> bool:
+        """形状裁剪：对选中的封闭区域生成 alpha 遮罩，走授权闸门。"""
+        if not require_pro(self):
+            return False
+        s = self._selected
+        if s is None or s.kind not in CLOSED_TOOLS:
+            return False
+        import matting
+        path = QPainterPath()
+        if s.kind == "rect" and s.rect:
+            path.addRect(QRectF(s.rect))
+        elif s.kind == "ellipse" and s.rect:
+            path.addEllipse(QRectF(s.rect))
+        elif s.kind == "polygon":
+            path = polygon_path(s)
+        else:
+            return False
+        if path.isEmpty():
+            return False
+        mask = QImage(self.base.size(), QImage.Format_Grayscale8)
+        mask.fill(0)
+        mp = QPainter(mask)
+        mp.setRenderHint(QPainter.Antialiasing, True)
+        mp.setPen(Qt.NoPen)
+        mp.setBrush(QBrush(Qt.white))
+        mp.drawPath(path)
+        mp.end()
+        h = mask.height()
+        stride = mask.bytesPerLine()
+        arr = np.frombuffer(mask.bits(), dtype=np.uint8).reshape(h, stride)[:, :self.base.width()]
+        self._push_image_snapshot()
+        self.base = matting.apply_alpha_mask(
+            self.base, np.ascontiguousarray(arr),
+            self._clip_feather, self._clip_keep)
+        self._fit()
+        self.update()
+        return True
+
+    def undo_clip(self) -> bool:
+        """撤销上一次裁剪 / 抠图（只在栈顶是整图变换时生效）。"""
+        if not self._op_stack or self._op_stack[-1] != "transform":
+            return False
+        self.undo()
+        return True
+
+    def auto_matte(self) -> bool:
+        """一键本机抠图：GrabCut 分离主体，走授权闸门。"""
+        if not require_pro(self):
+            return False
+        import matting
+        self._push_image_snapshot()
+        self.base = matting.auto_matting(self.base)
+        self._matte_active = True
+        self._fit()
+        self.update()
+        return True
+
+    def refine_matte(self, mode: str) -> bool:
+        """边缘优化：细化 / 去白边，走授权闸门。"""
+        if not require_pro(self) or not self._matte_active:
+            return False
+        import matting
+        if mode == "refine":
+            self.base = matting.refine_edges(self.base, 2)
+        elif mode == "dewhite":
+            self.base = matting.remove_white_fringe(self.base, 3)
+        else:
+            return False
+        self.update()
+        return True
+
+    def finish_matte(self) -> bool:
+        """完成抠图：退出笔刷修正态。"""
+        if not self._matte_active:
+            return False
+        self._matte_active = False
+        self._selected = None
+        self._on_select_changed()
+        self.update()
+        return True
 
     # -------------------------------------------------------------- 合成
     def compose(self) -> QImage:

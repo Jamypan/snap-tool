@@ -411,12 +411,22 @@ def paint_shape_rotate_handle(p: QPainter, s: Shape,
 TOOLS = [
     ("rect", "矩形"),
     ("ellipse", "椭圆"),
+    ("polygon", "多边形"),          # VA54：基础绘制工具
     ("arrow", "箭头"),
     ("line", "直线"),
     ("pen", "画笔"),
     ("mosaic", "马赛克"),
     ("text", "文字"),
 ]
+
+# VA54：高级功能工具（金色图标 + 右下小圆点）。只在窗口编辑器 Dock 里出现。
+PRO_TOOLS = [
+    ("clip", "形状裁剪"),
+    ("matte", "智能抠图"),
+]
+
+# 封闭区域工具：裁剪要用到的形状种类
+CLOSED_TOOLS = ("rect", "ellipse", "polygon")
 
 # 整图变换的 4 个命令按钮标签（窗口化编辑器工具栏用；截屏遮罩里隐藏，
 # 因为旋转/镜像只作用于「已进入程序窗口」的整张截图）。
@@ -534,6 +544,15 @@ def _draw_mirror_icon(p: QPainter) -> None:
         )
 
 
+def _draw_pro_dot(p: QPainter) -> None:
+    """VA54：高级功能图标右下角的小圆点（金色底上的深橙点）。"""
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(QBrush(QColor("#8a5a10")))
+    p.drawEllipse(QRectF(19.5, 19.5, 5.5, 5.5))
+    p.restore()
+
+
 def _draw_drop_caret(p: QPainter) -> None:
     """图标右下角的下拉小三角：提示按钮点开会弹出菜单。"""
     p.save()
@@ -565,6 +584,36 @@ def _draw_icon(name: str, p: QPainter) -> None:
         p.drawRect(4, 4, S - 8, S - 8)
     elif name == "ellipse":
         p.drawEllipse(QRectF(4, 4, S - 8, S - 8))
+    elif name == "polygon":
+        # VA54：五边形轮廓（基础绘制工具）
+        p.drawPolygon(QPolygonF([
+            QPointF(13, 3.5), QPointF(22, 9.5), QPointF(18.8, 20.5),
+            QPointF(7.2, 20.5), QPointF(4, 9.5),
+        ]))
+    elif name == "clip":
+        # VA54：剪刀（高级 · 形状裁剪）
+        p.drawEllipse(QRectF(3.5, 15.5, 6, 6))
+        p.drawEllipse(QRectF(3.5, 5.5, 6, 6))
+        p.drawLine(9, 8.5, 19, 18.5)
+        p.drawLine(9, 18.5, 19, 8.5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor(_ICON_INK)))
+        p.drawEllipse(QRectF(18.5, 3.5, 3, 3))
+        p.drawEllipse(QRectF(18.5, 20, 3, 3))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(_icon_pen(2))
+        _draw_pro_dot(p)
+    elif name == "matte":
+        # VA54：魔棒（高级 · 智能抠图）
+        p.drawLine(7, 19, 17, 9)
+        p.drawLine(10, 20, 20, 10)
+        p.drawLine(15.5, 5.5, 19, 3)
+        p.drawLine(20.5, 7, 22.5, 4.5)
+        p.setPen(_icon_pen(1.4))
+        p.drawLine(4.5, 10, 4.5, 14)
+        p.drawLine(2.5, 12, 6.5, 12)
+        p.setPen(_icon_pen(2))
+        _draw_pro_dot(p)
     elif name == "arrow":
         p.drawLine(5, S - 5, S - 6, 6)
         _arrow_at(p, S - 6, 6, 1.0, -1.0)
@@ -783,6 +832,34 @@ class Shape:
     pen_arrow_start: bool = False             # pen 路径起点箭头
     pen_arrow_end: bool = False               # pen 路径终点箭头
     angle: float = 0.0                        # rect / ellipse / text 绕中心旋转（度）
+    # VA54：polygon 专用字段全部带默认值，老构造点不必改。
+    closed: bool = True                       # 多边形是否闭合
+    smooth_flags: list[bool] = field(default_factory=list)   # 每点：平滑 / 尖角
+    curved_edges: dict[int, tuple[QPointF, QPointF]] = field(
+        default_factory=dict)                 # 边序号 -> (控制点1, 控制点2)
+
+
+def polygon_path(s: Shape) -> QPainterPath:
+    """VA54：按顶点 / 曲线控制点构造多边形 QPainterPath（逻辑坐标）。"""
+    pts = list(getattr(s, "points", ()) or ())
+    path = QPainterPath()
+    if len(pts) < 2:
+        return path
+    closed = bool(getattr(s, "closed", True))
+    path.moveTo(QPointF(pts[0]))
+    edges = getattr(s, "curved_edges", {}) or {}
+    count = len(pts) if closed else len(pts) - 1
+    for i in range(count):
+        j = (i + 1) % len(pts)
+        ctrl = edges.get(i)
+        end = QPointF(pts[j])
+        if ctrl and len(ctrl) == 2:
+            path.cubicTo(QPointF(ctrl[0]), QPointF(ctrl[1]), end)
+        else:
+            path.lineTo(end)
+    if closed:
+        path.closeSubpath()
+    return path
 
 
 def _pixelated(src: QImage, block: int = 12) -> QImage:
@@ -1211,6 +1288,21 @@ def _draw_shape_raw(p: QPainter, s: Shape, base_image: QImage, dpr: float,
             bool(getattr(s, "pen_arrow_end", False)),
         )
 
+    elif s.kind == "polygon":
+        if len(s.points) < 2:
+            return
+        path = polygon_path(s)
+        bpen = QPen(s.color)
+        bpen.setWidth(s.width)
+        bpen.setJoinStyle(Qt.RoundJoin)
+        bpen.setStyle(LINE_STYLES.get(s.line_style, Qt.SolidLine))
+        p.setPen(bpen)
+        if s.fill_color is not None and s.fill_color.alpha() > 0:
+            p.setBrush(QBrush(s.fill_color))
+        else:
+            p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
     elif s.kind == "mosaic":
         if not s.rect or s.rect.width() < 2 or s.rect.height() < 2:
             return
@@ -1562,6 +1654,102 @@ class StylePanel(QWidget):
         )
         root.addWidget(self._pen_arrow_end)
 
+        # ==================== VA54 三组新功能控件 ====================
+        from PySide6.QtWidgets import QRadioButton
+
+        def _section(text: str, pro: bool = False) -> QLabel:
+            lab = QLabel(t(text) + ("  ·  " + t("高级") if pro else ""))
+            lab.setObjectName("v54Section")
+            root.addWidget(lab)
+            return lab
+
+        def _button(text: str, key: str, value, role: str = "") -> QPushButton:
+            b = QPushButton(t(text))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)
+            if role:
+                b.setProperty("role", role)
+            b.clicked.connect(lambda _=False, k=key, v=value: self._emit(k, v))
+            root.addWidget(b)
+            return b
+
+        def _slider(text: str, key: str, lo: int, hi: int, val: int):
+            lab = QLabel(t(text))
+            root.addWidget(lab)
+            s = QSlider(Qt.Horizontal)
+            s.setRange(lo, hi)
+            s.setValue(val)
+            s.setFocusPolicy(Qt.NoFocus)
+            s.valueChanged.connect(lambda v, k=key: self._emit(k, int(v)))
+            root.addWidget(s)
+            return lab, s
+
+        # --- 多边形 ---
+        self._poly_section = _section("多边形")
+        self._poly_node_label = QLabel(t("节点类型（选中点 A）"))
+        root.addWidget(self._poly_node_label)
+        self._poly_smooth_btn = _button("平滑", "poly_smooth", True, "active")
+        self._poly_sharp_btn = _button("尖角", "poly_sharp", True, "active")
+        self._poly_hint = QLabel(t("拖动锚点改位置 · 双击边转曲线，拖蓝色控制柄调曲率"))
+        self._poly_hint.setWordWrap(True)
+        root.addWidget(self._poly_hint)
+        self._poly_all_curve_btn = _button("所有边转曲线", "poly_all_curve", True, "primary")
+        self._poly_all_line_btn = _button("还原为直线", "poly_all_line", True)
+
+        # --- 形状裁剪 ---
+        self._clip_section = _section("形状裁剪", pro=True)
+        self._clip_shape_label = QLabel(t("裁剪依据"))
+        root.addWidget(self._clip_shape_label)
+        self._clip_shape_btns = {
+            k: _button(name, "clip_tool", k, "active")
+            for k, name in (("rect", "矩形"), ("ellipse", "椭圆"), ("polygon", "多边形"))
+        }
+        self._clip_hint = QLabel(t("先用矩形 / 椭圆 / 多边形画一个封闭区域，选中它后应用裁剪。"))
+        self._clip_hint.setWordWrap(True)
+        root.addWidget(self._clip_hint)
+        self._clip_keep_label = QLabel(t("裁剪方式"))
+        root.addWidget(self._clip_keep_label)
+        self._clip_inside_rb = QRadioButton(t("保留内部（剪掉外部）"))
+        self._clip_inside_rb.setFocusPolicy(Qt.NoFocus)
+        self._clip_inside_rb.setChecked(True)
+        self._clip_inside_rb.toggled.connect(
+            lambda on: on and self._emit("clip_keep", True))
+        root.addWidget(self._clip_inside_rb)
+        self._clip_outside_rb = QRadioButton(t("保留外部（剪掉内部）"))
+        self._clip_outside_rb.setFocusPolicy(Qt.NoFocus)
+        self._clip_outside_rb.toggled.connect(
+            lambda on: on and self._emit("clip_keep", False))
+        root.addWidget(self._clip_outside_rb)
+        self._clip_feather_label, self._clip_feather_slider = _slider(
+            "边缘羽化", "clip_feather", 0, 20, 0)
+        self._clip_apply_btn = _button("应用裁剪", "clip_apply", True, "primary")
+        self._clip_undo_btn = _button("撤销裁剪", "clip_undo", True)
+        self._clip_tip = QLabel(t("透明区保存为 PNG 时保留；另存 JPG 会自动填白。"))
+        self._clip_tip.setWordWrap(True)
+        root.addWidget(self._clip_tip)
+
+        # --- 智能抠图 ---
+        self._matte_section = _section("智能抠图", pro=True)
+        self._matte_step1 = QLabel(t("第一步 · 自动识别主体"))
+        root.addWidget(self._matte_step1)
+        self._matte_auto_btn = _button("一键自动抠图", "matte_auto", True, "primary")
+        self._matte_step2 = QLabel(t("第二步 · 手动修正"))
+        root.addWidget(self._matte_step2)
+        self._matte_keep_btn = _button("保留", "matte_brush", "keep", "active")
+        self._matte_erase_btn = _button("擦除", "matte_brush", "erase", "active")
+        self._matte_size_label, self._matte_size_slider = _slider(
+            "笔刷大小", "matte_size", 4, 80, 26)
+        self._matte_opt_label = QLabel(t("边缘优化"))
+        root.addWidget(self._matte_opt_label)
+        self._matte_refine_btn = _button("细化边缘", "matte_refine", True, "active")
+        self._matte_dewhite_btn = _button("去白边", "matte_dewhite", True, "active")
+        self._matte_smooth_label, self._matte_smooth_slider = _slider(
+            "边缘平滑", "matte_smooth", 0, 10, 3)
+        self._matte_privacy = QLabel(t("抠图在本机完成，不联网、不上传图片。"))
+        self._matte_privacy.setWordWrap(True)
+        root.addWidget(self._matte_privacy)
+        self._matte_done_btn = _button("完成抠图", "matte_done", True, "dark")
+
         # 按类型收集控件组，方便按需显隐
         self._shape_only = [
             self._fill_label, self._fill_check,
@@ -1593,6 +1781,26 @@ class StylePanel(QWidget):
             self._pen_arrow_start,
             self._pen_arrow_end,
         ]
+        # VA54：三组新功能的显隐分组
+        self._poly_only = [
+            self._poly_section, self._poly_node_label, self._poly_smooth_btn,
+            self._poly_sharp_btn, self._poly_hint,
+            self._poly_all_curve_btn, self._poly_all_line_btn,
+        ]
+        self._clip_only = [
+            self._clip_section, self._clip_shape_label, self._clip_hint,
+            self._clip_keep_label, self._clip_inside_rb, self._clip_outside_rb,
+            self._clip_feather_label, self._clip_feather_slider,
+            self._clip_apply_btn, self._clip_undo_btn, self._clip_tip,
+        ] + list(self._clip_shape_btns.values())
+        self._matte_only = [
+            self._matte_section, self._matte_step1, self._matte_auto_btn,
+            self._matte_step2, self._matte_keep_btn, self._matte_erase_btn,
+            self._matte_size_label, self._matte_size_slider,
+            self._matte_opt_label, self._matte_refine_btn, self._matte_dewhite_btn,
+            self._matte_smooth_label, self._matte_smooth_slider,
+            self._matte_privacy, self._matte_done_btn,
+        ]
         # 初始隐藏填充/背景色块（勾选「启用」后才显示）
         for b in self._fill_btns + self._bg_btns:
             b.setVisible(False)
@@ -1609,6 +1817,16 @@ class StylePanel(QWidget):
             QPushButton { color:#6b6660; background:#ffffff; border:1px solid #e9e4dc;
                 border-radius:9px; padding:5px 10px; font-size:11.5px; }
             QPushButton:hover { background:#fbf8f3; border-color:#e0d8cc; }
+            QPushButton[role="primary"] { background:#f97316; color:#ffffff;
+                border:1px solid #f97316; font-weight:700; }
+            QPushButton[role="primary"]:hover { background:#ea6a0c; }
+            QPushButton[role="dark"] { background:#1c1c1e; color:#ffffff;
+                border:1px solid #1c1c1e; font-weight:700; }
+            QPushButton[role="active"] { background:#fff4e8; color:#f97316;
+                border:1px solid #f4c99a; }
+            QRadioButton { color:#6b6660; font-size:11px; spacing:6px; }
+            QLabel#v54Section { color:#1c1c1e; font-size:12px; font-weight:800;
+                letter-spacing:0; padding-top:8px; }
             QCheckBox { color:#6b6660; font-size:11.5px; spacing:7px; }
             QCheckBox::indicator { width:15px; height:15px; border-radius:5px;
                 border:1px solid #d8d0c4; background:#ffffff; }
@@ -1676,6 +1894,39 @@ class StylePanel(QWidget):
         self._pen_arrow_label.setText(t("端点箭头"))
         self._pen_arrow_start.setText(t("起点加箭头"))
         self._pen_arrow_end.setText(t("终点加箭头"))
+        # VA54 新控件
+        self._poly_section.setText(t("多边形"))
+        self._poly_node_label.setText(t("节点类型（选中点 A）"))
+        self._poly_smooth_btn.setText(t("平滑"))
+        self._poly_sharp_btn.setText(t("尖角"))
+        self._poly_hint.setText(t("拖动锚点改位置 · 双击边转曲线，拖蓝色控制柄调曲率"))
+        self._poly_all_curve_btn.setText(t("所有边转曲线"))
+        self._poly_all_line_btn.setText(t("还原为直线"))
+        self._clip_section.setText(t("形状裁剪") + "  ·  " + t("高级"))
+        self._clip_shape_label.setText(t("裁剪依据"))
+        for k, name in (("rect", "矩形"), ("ellipse", "椭圆"), ("polygon", "多边形")):
+            self._clip_shape_btns[k].setText(t(name))
+        self._clip_hint.setText(t("先用矩形 / 椭圆 / 多边形画一个封闭区域，选中它后应用裁剪。"))
+        self._clip_keep_label.setText(t("裁剪方式"))
+        self._clip_inside_rb.setText(t("保留内部（剪掉外部）"))
+        self._clip_outside_rb.setText(t("保留外部（剪掉内部）"))
+        self._clip_feather_label.setText(t("边缘羽化"))
+        self._clip_apply_btn.setText(t("应用裁剪"))
+        self._clip_undo_btn.setText(t("撤销裁剪"))
+        self._clip_tip.setText(t("透明区保存为 PNG 时保留；另存 JPG 会自动填白。"))
+        self._matte_section.setText(t("智能抠图") + "  ·  " + t("高级"))
+        self._matte_step1.setText(t("第一步 · 自动识别主体"))
+        self._matte_auto_btn.setText(t("一键自动抠图"))
+        self._matte_step2.setText(t("第二步 · 手动修正"))
+        self._matte_keep_btn.setText(t("保留"))
+        self._matte_erase_btn.setText(t("擦除"))
+        self._matte_size_label.setText(t("笔刷大小"))
+        self._matte_opt_label.setText(t("边缘优化"))
+        self._matte_refine_btn.setText(t("细化边缘"))
+        self._matte_dewhite_btn.setText(t("去白边"))
+        self._matte_smooth_label.setText(t("边缘平滑"))
+        self._matte_privacy.setText(t("抠图在本机完成，不联网、不上传图片。"))
+        self._matte_done_btn.setText(t("完成抠图"))
 
     # ---------------------------------------------------------- 工具方法
     def _emit(self, key: str, value) -> None:
@@ -1793,10 +2044,12 @@ class StylePanel(QWidget):
         self._emit("bg_border", bool(on))
 
     # ---------------------------------------------------------- 状态回填
-    def set_state(self, shape: Shape | None, defaults: dict) -> None:
+    def set_state(self, shape: Shape | None, defaults: dict,
+                  tool: str | None = None) -> None:
         """根据选中标注（或默认值）回填面板状态，并按类型显隐控件。
 
         shape 为 None 表示没有选中标注，此时用 defaults 里的当前样式值。
+        tool 为 VA54 当前激活工具：polygon / clip / matte 时显示对应功能组。
         """
         # 取实际要回填的值
         color = shape.color if shape else defaults.get("color", QColor(DEFAULT_PEN))
@@ -1815,12 +2068,17 @@ class StylePanel(QWidget):
                          else defaults.get("bg_border_style", "solid"))
 
         kind = shape.kind if shape else None
-        is_shape = kind in ("rect", "ellipse", "mosaic")
-        is_text = kind == "text"
+        tool = tool or ""
+        show_poly = (kind == "polygon" or tool == "polygon")
+        show_clip = (tool == "clip")
+        show_matte = (tool == "matte")
+        is_shape = (kind in ("rect", "ellipse", "mosaic", "polygon")
+                    or tool == "polygon") and not (show_clip or show_matte)
+        is_text = kind == "text" and not (show_clip or show_matte)
         # 没有选中标注时也显示，方便先设好「新建画笔/直线」的默认箭头
         is_pen = self._show_pen_arrows and (
             kind in ("pen", "line") or shape is None
-        )
+        ) and not (show_clip or show_matte)
 
         # 顶部「颜色」标签按类型命名：封闭图形/线条=线条颜色，文字=文字颜色
         if is_text:
@@ -1848,6 +2106,17 @@ class StylePanel(QWidget):
         self._bg_alpha_slider.setEnabled(bg is not None)
         for w in self._bg_border_detail:
             w.setVisible(is_text and bborder)
+        # VA54：三组功能面板按当前工具显隐；裁剪 / 抠图不需要线条样式控件
+        for w in self._poly_only:
+            w.setVisible(show_poly)
+        for w in self._clip_only:
+            w.setVisible(show_clip)
+        for w in self._matte_only:
+            w.setVisible(show_matte)
+        if show_clip or show_matte:
+            for w in ([self._line_label, self._custom_btn,
+                       self._transparent_btn] + self._color_btns):
+                w.setVisible(False)
 
         # 线宽
         self._width_slider.blockSignals(True)
@@ -2780,6 +3049,20 @@ class Toolbar(QWidget):
             self._buttons[key] = b
             self._tip_keys["tool:" + key] = label
             self._order.append(("t", key))
+        # VA54：高级功能工具（金色 + 右下小圆点），只出现在窗口编辑器 Dock
+        for key, label in PRO_TOOLS:
+            b = QPushButton()
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(t(label) + "  · PRO 高级功能")
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setProperty("kind", "pro")
+            b.setIcon(toolbar_icon(key, "#1c1c1e"))
+            b.setIconSize(QSize(19, 19))
+            b.setFixedSize(38, 38)
+            b.clicked.connect(lambda _=False, k=key: self._on_tool(k))
+            self._buttons[key] = b
+            self._tip_keys["tool:" + key] = label
         self._buttons["select"].setChecked(True)
 
         def add_sep() -> None:
@@ -2861,6 +3144,7 @@ class Toolbar(QWidget):
             # v44：高级功能金色底 + 深墨图标（PRO 标识，功能不变）
             'QPushButton[kind="pro"] { background:#e8a33d; border:none; border-radius:13px; }'
             'QPushButton[kind="pro"]:hover { background:#d99426; }'
+            'QPushButton[kind="pro"]:checked { background:#c9821c; }'
         )
 
     # ---------------------------------------------------------------- 阶段
@@ -2873,7 +3157,14 @@ class Toolbar(QWidget):
         self._apply_phase(phase)
 
     def _apply_phase(self, phase: str) -> None:
-        tools = [("t", "select")] + [("t", k) for k, _ in TOOLS]
+        # VA54：多边形紧跟椭圆，其后是裁剪 / 抠图，再接-arrow 等原有工具
+        pro_keys = [k for k, _ in PRO_TOOLS]
+        tools = (
+            [("t", "select"), ("t", "rect"), ("t", "ellipse"), ("t", "polygon")]
+            + [("t", k) for k in pro_keys]
+            + [("t", k) for k, _ in TOOLS
+               if k not in ("rect", "ellipse", "polygon")]
+        )
         if phase == "confirm":
             # v43：「确定 / 复制 / 钉在桌面 / 取消」——确定排最左便于浮在鼠标下直接点，
             # 去掉取字（OCR 入口在主窗口与编辑器顶栏都有，确认条不再重复）。

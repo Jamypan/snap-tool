@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>截屏助手 · 多边形/裁剪/抠图 · 静态设计预览</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#f4f2ed;color:#1c1c1e;font-family:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;padding:40px 30px 70px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1130px;margin:0 auto}
+  h1{font-size:24px;font-weight:700}
+  .lede{margin-top:9px;font-size:13.5px;line-height:1.8;color:#6b6660}
+  .row{display:flex;flex-wrap:wrap;gap:18px;margin-top:26px}
+  .item{width:546px;background:#fff;border:1px solid #e5dfd3;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(80,66,48,.06)}
+  .item.wide{width:1110px}
+  .shot{background:#e9eef2;overflow:hidden}
+  .shot img{width:100%;display:block}
+  .cap{padding:12px 16px 14px;border-top:1px solid #efeae1}
+  .cap b{font-size:13.5px}
+  .cap span{display:block;font-size:12px;color:#8a827a;margin-top:4px;line-height:1.6}
+  .note{margin-top:30px;background:#fff;border:1px solid #e5dfd3;border-left:3px solid #f97316;border-radius:9px;padding:15px 18px;font-size:12.5px;line-height:1.9;color:#57524c}
+  .note b{color:#1c1c1e}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>截屏助手 · 多边形 / 形状裁剪 / 抠图 · 静态设计</h1>
+  <p class="lede">三个新工具都放进窗口化编辑器：底部 Dock 加图标，右侧浮动样式面板调参数。沿用现有奶油白 + 橙的视觉语言。<b>所有图标按钮均为纯图标、不带任何文字</b>（对齐真实编辑器），悬停才显示名称；新功能橙色图标、高级功能金色图标 + 小圆点。纯静态稿，未改程序代码。</p>
+
+  <div class="row">
+    <div class="item wide">
+      <div class="shot"><img src="png/m1.png" alt="多边形"></div>
+      <div class="cap"><b>① 多边形绘制 · 节点可拖 + 贝塞尔</b><span>逐点点击闭合；锚点可自由拖动，双击边转曲线，拖蓝色控制柄调曲率。<a href="m1.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item">
+      <div class="shot"><img src="png/m2.png" alt="形状裁剪"></div>
+      <div class="cap"><b>② 形状裁剪</b><span>用任意封闭区域裁剪，选保留内部 / 外部，去掉的部分变透明棋盘格。<a href="m2.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item">
+      <div class="shot"><img src="png/m3.png" alt="抠图"></div>
+      <div class="cap"><b>③ 智能抠图</b><span>一键抠出主体，保留 / 擦除笔刷手动修，边缘细化去白边。<a href="m3.html">打开 HTML</a></span></div>
+    </div>
+    <div class="item wide">
+      <div class="shot"><img src="png/m4.png" alt="交互说明"></div>
+      <div class="cap"><b>④ 交互说明</b><span>6 张小图拆解从画多边形到保存透明的完整操作。<a href="m4.html">打开 HTML</a></span></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>三个功能怎么落地：</b>① 多边形是新的绘制工具，顶点即锚点，可拖动、可切平滑/尖角、每条边可转贝塞尔；② 裁剪复用到所有封闭区域（矩形/椭圆/多边形/曲线），二选一保留内部或外部，其余透明；③ 抠图 = 自动分离 + 手动笔刷修正 + 边缘优化。<br>
+    <b>已定：</b>① 自动抠图用本机算法（不联网）；② 裁剪 / 抠图为高级功能，Dock 上显示为金色图标 + 右下小圆点。<br>
+    <b>图标规范：</b>顶栏与 Dock 按钮全部纯图标、无文字标签，悬停显示名称；选中态橙色高亮。右侧面板为文字控件，不在其列。<br>
+    <b>提示：</b>截图里的图片和锚点都是示意，控件不可实际操作。
+  </div>
+</div>
+</body>
+</html>

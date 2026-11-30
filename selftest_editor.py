@@ -6133,7 +6133,7 @@ def test_v38_layout_redesign() -> None:
     record("AJ13 编辑器无标题栏 / 顶部行 / 底部 Dock", ok_aj13,
            f"phase={dock._phase} dock_y={dg.top()} canvas_h={ed.canvas.height()}")
 
-    # AJ14 Dock 顺序：选择 + 7 工具 + 撤销（v41 钉图/复制上移到顶部，不重复）
+    # AJ14 Dock 顺序：选择 + 10 工具 + 撤销（VA54 新增多边形 / 裁剪 / 抠图）
     order2 = []
     for i in range(dock._lay.count()):
         w = dock._lay.itemAt(i).widget()
@@ -6144,12 +6144,12 @@ def test_v38_layout_redesign() -> None:
             if b is w:
                 order2.append(k)
     ok_aj14 = (
-        order2[:8] == ["select", "rect", "ellipse", "arrow", "line", "pen",
-                       "mosaic", "text"]
-        and order2[8:] == ["撤销"]
+        order2[:11] == ["select", "rect", "ellipse", "polygon", "clip", "matte",
+                        "arrow", "line", "pen", "mosaic", "text"]
+        and order2[11:] == ["撤销"]
         and dock._buttons["select"].isChecked()
     )
-    record("AJ14 Dock = 选择+7工具+撤销", ok_aj14, f"order={order2}")
+    record("AJ14 Dock = 选择+10工具+撤销", ok_aj14, f"order={order2}")
 
     # AJ15 顶部按钮取代 ☰；重复命令已从菜单移除；变换/放缩平铺成独立按钮（v45）
     top_keys = set(ed._top_buttons)
@@ -6660,6 +6660,7 @@ def test_v42_confirm_at_cursor_and_top_dock() -> None:
     ov3 = Overlay(base, dpr=1.0)
     ov3.resize(800, 600)
     ov3._confirm_mode = True
+    ov3.toolbar.set_phase("confirm")   # 与真实 set_confirm_mode 流程一致
     ov3._confirm_pos = None
     ov3.sel = QRect(50, 40, 200, 150)
     ov3._place_toolbar()
@@ -7418,7 +7419,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 V53.5", APP_VERSION == "V53.5", APP_VERSION)
+    record("AV1 版本号常量为 VA54", APP_VERSION == "VA54", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8150,22 +8151,22 @@ def test_v532_about_license_tabs() -> None:
         bf2b = tabs.currentWidget() is dlg._license
         record("BF2b 去升级一键切到授权 Tab", bf2b)
 
-        # BF3 授权页 7 项功能 + 三步流程
+        # BF3 授权页 9 项功能 + 三步流程
         panel = dlg._license
-        bf3 = (len(lic_ui.PRO_FEATURES) == 7
-               and len(panel._feat_labels) == 7
+        bf3 = (len(lic_ui.PRO_FEATURES) == 9
+               and len(panel._feat_labels) == 9
                and all("🔒" in x.text() for x in panel._feat_labels)
                and not panel._free_steps.isHidden()
                and panel._pro_step.isHidden()
                and panel._input is not None)
-        record("BF3 授权页含 7 项功能与三步激活", bf3,
+        record("BF3 授权页含 9 项功能与三步激活", bf3,
                f"功能数={len(panel._feat_labels)}")
 
         # BF4 激活后原地更新：状态条变绿、功能打勾、输入框换绑定机器码
         L.set_pro_override(True)
         dlg.refresh_license_state()
         pro_st = dlg._status_text.text()
-        bf4 = ("已解锁专业版" in pro_st and "7 项高级功能全部可用" in pro_st
+        bf4 = ("已解锁专业版" in pro_st and "9 项高级功能全部可用" in pro_st
                and dlg._status_btn.text() == "授权详情"
                and all("✓" in x.text() for x in panel._feat_labels)
                and panel._free_steps.isHidden()
@@ -8218,8 +8219,8 @@ def test_v532_about_license_tabs() -> None:
         # BF8 新文案 8 语言齐全
         new_keys = (
             "软件信息", "去升级", "授权详情",
-            "专业版包含 7 项高级功能", "专业版功能 · 已全部解锁",
-            "已解锁专业版 · 永久授权 · 无需联网 · 7 项高级功能全部可用",
+            "专业版包含 9 项高级功能", "专业版功能 · 已全部解锁",
+            "已解锁专业版 · 永久授权 · 无需联网 · 9 项高级功能全部可用",
             "旋转 / 镜像", "透明色与填充透明度", "画布视图放缩",
             "绑定机器码：{code}",
             "基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数",
@@ -8402,6 +8403,229 @@ def tabs_current(dialog) -> int:
     return tabs.currentIndex() if tabs is not None else -1
 
 
+def test_v54_shape_clip_matting() -> None:
+    """Stage V54  多边形绘制 / 形状裁剪 / 本机智能抠图 / 授权闸门。"""
+    import numpy as np
+    from pathlib import Path
+    from PySide6.QtCore import QEvent, QPoint, QPointF, QRect
+    from PySide6.QtGui import QImage, QMouseEvent, QPainter
+    from PySide6.QtWidgets import QPushButton
+    from license_core import set_pro_override
+    from lic_ui import PRO_FEATURES
+    import snap_editor as SE
+    from snap_editor import Canvas
+    from snapeditor import (
+        PRO_TOOLS, TOOLS, Shape, StylePanel, Toolbar, draw_shape, polygon_path,
+    )
+    from snapui import APP_VERSION
+    from i18n_data import _ROWS
+    import matting
+
+    app = QApplication.instance() or QApplication([])
+    set_pro_override(True)
+
+    def alpha_at(img: QImage, x: int, y: int) -> int:
+        arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(
+            img.height(), img.bytesPerLine())
+        return int(arr[y, x * 4 + 3])
+
+    # V1 Shape 新增字段有默认值（老构造点兼容）
+    s0 = Shape(kind="polygon")
+    record("V1 多边形字段带默认值，兼容旧构造",
+           s0.closed is True and s0.smooth_flags == [] and s0.curved_edges == {})
+
+    # V2 工具落点：多边形紧跟椭圆，裁剪 / 抠图为高级工具
+    v2 = ("polygon" in [k for k, _ in TOOLS]
+          and [k for k, _ in PRO_TOOLS] == ["clip", "matte"])
+    record("V2 多边形与两个高级工具已注册", v2,
+           f"tools={[k for k,_ in TOOLS]} pro={[k for k,_ in PRO_TOOLS]}")
+
+    # V3 绘制不抛异常；curved_edges 写入后路径含曲线段
+    img = QImage(200, 200, QImage.Format_ARGB32)
+    img.fill(0xffffffff)
+    poly = Shape(kind="polygon", points=[
+        QPoint(10, 10), QPoint(180, 20), QPoint(160, 170), QPoint(30, 160)])
+    poly.curved_edges[0] = (QPointF(60, 0), QPointF(130, 5))
+    try:
+        p = QPainter(img)
+        draw_shape(p, poly, img, 1.0)
+        p.end()
+        draw_ok = True
+    except Exception as exc:  # noqa: BLE001
+        draw_ok = False
+        print("  多边形绘制异常:", exc)
+    path = polygon_path(poly)
+    has_curve = any("CurveTo" in str(path.elementAt(i).type)
+                    for i in range(path.elementCount()))
+    record("V3 多边形绘制成功且曲线段生效", draw_ok and has_curve,
+           f"draw={draw_ok} curve={has_curve}")
+
+    # V4 锚点拖动改坐标（真实鼠标事件）
+    c = Canvas(QImage(200, 200, QImage.Format_RGB32), [])
+    c._set_tool("polygon")
+    for pt in ((10, 10), (180, 20), (160, 170), (30, 160)):
+        c._poly_click(QPoint(*pt))
+    record("V4a 逐点绘制生成闭合多边形",
+           c._draft is not None and len(c._draft.points) == 4)
+    c._commit_polygon()
+    c._set_tool("select")          # 退出粘滞绘制态，才能测锚点拖动
+    s = c.shapes[0]
+    before = QPoint(s.points[0])
+    sp = c._to_screen(before)
+    c.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPointF(sp),
+                                  Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    mode_ok = c._mode == "poly_vertex"
+    c.mouseMoveEvent(QMouseEvent(QEvent.MouseMove,
+                                 QPointF(sp.x() + 24, sp.y() + 12),
+                                 Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    c.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease,
+                                    QPointF(sp.x() + 24, sp.y() + 12),
+                                    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    record("V4 拖动锚点改顶点坐标",
+           mode_ok and s.points[0] != before,
+           f"before={before} after={s.points[0]}")
+
+    # V5 平滑 / 尖角切换
+    c._selected = s
+    c._poly_active_vertex = 0
+    c.set_poly_smooth(0, True)
+    smooth_ok = bool(s.smooth_flags[0]) and 0 in s.curved_edges
+    c.set_poly_smooth(0, False)
+    record("V5 平滑 / 尖角切换生效",
+           smooth_ok and not s.smooth_flags[0] and 0 not in s.curved_edges)
+
+    # V6 三种封闭区域裁剪 + 保留内部 / 外部相反 + 撤销恢复
+    clip_results: list[tuple[str, bool, int, int, int, int]] = []
+    for kind in ("rect", "ellipse", "polygon"):
+        cc = Canvas(QImage(200, 200, QImage.Format_RGB32), [])
+        cc.base.fill(0xffffffff)
+        shape = Shape(kind=kind, rect=QRect(40, 40, 120, 120))
+        if kind == "polygon":
+            shape.rect = None
+            shape.points = [QPoint(40, 40), QPoint(160, 40),
+                            QPoint(160, 160), QPoint(40, 160)]
+        cc.shapes = [shape]
+        cc._selected = shape
+        ok_in = cc.apply_clip()
+        a_in, a_out = alpha_at(cc.base, 100, 100), alpha_at(cc.base, 10, 10)
+        cc.undo_clip()
+        a_restore = alpha_at(cc.base, 10, 10)
+        cc._selected = shape
+        cc._clip_keep = False
+        ok_out = cc.apply_clip()
+        a_out_keep = alpha_at(cc.base, 10, 10)
+        clip_results.append((kind, ok_in and ok_out, a_in, a_out,
+                             a_restore, a_out_keep))
+    v6 = all(ok and ai > 200 and ao < 10 and ar > 200 and ak > 200
+             for _k, ok, ai, ao, ar, ak in clip_results)
+    record("V6 矩形/椭圆/多边形裁剪：内外部相反且可撤销", v6,
+           f"{clip_results}")
+
+    # V7 本机抠图：背景透明、主体不透明
+    src = QImage(200, 200, QImage.Format_ARGB32)
+    src.fill(0xffe8e8e8)
+    arr = np.frombuffer(src.bits(), dtype=np.uint8).reshape(200, 200, 4)
+    arr[50:150, 50:150, :3] = (40, 200, 60)
+    matted = matting.auto_matting(src)
+    v7 = alpha_at(matted, 10, 10) < 20 and alpha_at(matted, 100, 100) > 200
+    record("V7 GrabCut 本机抠图分出主体与透明背景", v7,
+           f"bg={alpha_at(matted,10,10)} fg={alpha_at(matted,100,100)}")
+
+    # V8 笔刷修正 + 无网络调用
+    brushed = matting.brush_alpha(matted, 10, 10, 8, 255)
+    matting_src = Path("matting.py").read_text(encoding="utf-8")
+    v8 = (alpha_at(brushed, 10, 10) == 255
+          and not any(w in matting_src for w in
+                      ("urllib", "requests", "socket", "urlopen", "http.client")))
+    record("V8 保留笔刷改 alpha 且抠图无网络调用", v8)
+
+    # V9 授权闸门：未放行时入口不执行（mock 计数，不弹窗）
+    gc = Canvas(QImage(100, 100, QImage.Format_ARGB32), [])
+    gc.base.fill(0xffffffff)
+    gshape = Shape(kind="rect", rect=QRect(20, 20, 60, 60))
+    gc.shapes = [gshape]
+    gc._selected = gshape
+    orig_gate = SE.require_pro
+    calls: list[int] = []
+    SE.require_pro = lambda parent=None: (calls.append(1) or False)
+    try:
+        denied_clip = gc.apply_clip()
+        denied_matte = gc.auto_matte()
+    finally:
+        SE.require_pro = orig_gate
+    v9 = (not denied_clip and not denied_matte and len(calls) >= 2
+          and not gc._op_stack and alpha_at(gc.base, 50, 50) == 255)
+    record("V9 裁剪/抠图经 require_pro 闸门，拒绝时不改图", v9,
+           f"gate调用={len(calls)}")
+
+    # V10 Dock 顺序 + 高级按钮金色角标
+    tb = Toolbar()
+    tb.set_phase("dock")
+    vis = [b for b in tb._visible if isinstance(b, QPushButton)]
+    order = [k for k in ("polygon", "clip", "matte", "arrow")
+             if tb._buttons[k] in vis]
+    v10 = (order == ["polygon", "clip", "matte", "arrow"]
+           and tb._buttons["clip"].property("kind") == "pro"
+           and tb._buttons["matte"].property("kind") == "pro")
+    record("V10 Dock 顺序与 PRO 图标正确", v10, f"order={order}")
+
+    # V11 面板按工具显隐
+    sp = StylePanel()
+    sp.set_state(None, {}, tool="clip")
+    clip_shown = (all(not w.isHidden() for w in sp._clip_only)
+                  and all(w.isHidden() for w in sp._matte_only))
+    sp.set_state(None, {}, tool="matte")
+    matte_shown = (all(not w.isHidden() for w in sp._matte_only)
+                   and all(w.isHidden() for w in sp._clip_only))
+    record("V11 裁剪/抠图面板按工具切换", clip_shown and matte_shown,
+           f"clip={clip_shown} matte={matte_shown}")
+
+    # V12 8 语言新词条 + 9 项功能清单
+    new_keys = (
+        "多边形", "形状裁剪", "智能抠图", "节点类型（选中点 A）",
+        "平滑", "尖角", "所有边转曲线", "还原为直线",
+        "裁剪依据", "裁剪方式", "保留内部（剪掉外部）",
+        "保留外部（剪掉内部）", "边缘羽化", "应用裁剪", "撤销裁剪",
+        "一键自动抠图", "保留", "擦除", "笔刷大小", "边缘优化",
+        "细化边缘", "去白边", "边缘平滑", "完成抠图",
+        "抠图在本机完成，不联网、不上传图片。",
+        "专业版包含 9 项高级功能",
+        "已解锁专业版 · 永久授权 · 无需联网 · 9 项高级功能全部可用",
+    )
+    bad = [k for k in new_keys
+           if len(_ROWS.get(k, ())) != 8 or not all(_ROWS[k])]
+    v12 = not bad and len(PRO_FEATURES) == 9
+    record("V12 新词条 8 语言齐全且功能清单为 9 项", v12,
+           f"缺失={bad} 功能数={len(PRO_FEATURES)}")
+
+    # V13 版本号
+    record("V13 版本号为 VA54", APP_VERSION == "VA54", APP_VERSION)
+
+    # V14 JPG 透明区填白（PNG 保留真透明）
+    import tempfile
+    from snap import save_qimage
+    tmpdir = Path(tempfile.mkdtemp(prefix="snaptool-v54-"))
+    jpg, png = tmpdir / "t.jpg", tmpdir / "t.png"
+    try:
+        save_qimage(matted, jpg)
+        save_qimage(matted, png)
+        r = QImage(str(jpg))
+        q = QImage(str(png))
+        v14 = (r.pixelColor(10, 10).red() > 240
+               and alpha_at(q, 10, 10) < 20)
+    finally:
+        for f in (jpg, png):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        try:
+            tmpdir.rmdir()
+        except OSError:
+            pass
+    record("V14 导出 JPG 填白、PNG 保留透明", v14)
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -8475,6 +8699,7 @@ if __name__ == "__main__":
     test_v53_license()
     test_v531_invite_and_daily_free()
     test_v532_about_license_tabs()
+    test_v54_shape_clip_matting()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

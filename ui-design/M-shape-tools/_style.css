@@ -1,0 +1,159 @@
+/* 截屏助手 · 多边形/裁剪/抠图 静态设计 · 共享样式
+   沿用 snapeditor 的奶油白 Dock + 右侧浮动样式面板视觉语言
+   CREAM #fbfaf7 / INK #1c1c1e / ORANGE #f97316 / SOFT #ffefe2 / LINE #e9e4dc
+   2026-11-30：图标按钮一律纯图标、无文字（对齐真实编辑器 setIcon + tooltip） */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  color: #1c1c1e; -webkit-font-smoothing: antialiased;
+}
+body.scene { background: #6f7a86; padding: 24px; min-height: 100vh; }
+body.doc { background: #f4f2ed; padding: 34px 28px 60px; min-height: 100vh; }
+
+/* 图标 svg：统一 currentColor 描边，颜色跟随按钮状态 */
+.ico { width: 19px; height: 19px; stroke: currentColor; fill: none;
+       stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.ico.sm { width: 17px; height: 17px; }
+
+/* ---------------- 编辑器窗口 ---------------- */
+.frame { position: relative; z-index: 2; width: 1140px; height: 700px; }
+.editor {
+  width: 100%; height: 100%; background: #d5d9de;
+  border-radius: 12px; border: 1px solid #c4c9d0; overflow: hidden;
+  box-shadow: 0 26px 68px rgba(20,26,34,.36), 0 4px 12px rgba(20,26,34,.18);
+  position: relative;
+}
+.topbar {
+  height: 54px; background: #d5d9de; display: flex; align-items: center;
+  padding: 0 16px; gap: 6px; border-bottom: 1px solid rgba(0,0,0,.06);
+}
+.topbar .seg {
+  height: 30px; background: #fbfaf7; border: 1px solid #e9e4dc; border-radius: 8px;
+  display: flex; align-items: center; padding: 3px; gap: 2px;
+}
+.topbar .seg button {
+  width: 30px; height: 24px; padding: 0; border: none; background: transparent;
+  border-radius: 6px; color: #6b6660; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.topbar .seg button:hover { background: #f1efe8; }
+.topbar .seg button.on { background: #ffefe2; color: #ea6a0c; }
+.topbar .spacer { flex: 1; }
+.topbar .act {
+  width: 30px; height: 30px; background: #fbfaf7; border: 1px solid #e9e4dc;
+  border-radius: 8px; display: flex; align-items: center; justify-content: center;
+  color: #4b4b50; cursor: pointer;
+}
+.topbar .act.hot { background: #1c1c1e; color: #fff; border-color: #1c1c1e; }
+.topbar .winctl { display: flex; gap: 0; margin-left: 8px; }
+.topbar .winctl i {
+  width: 32px; height: 30px; display: flex; align-items: center; justify-content: center;
+  font-style: normal; font-size: 12px; color: #4b4b50; font-weight: 700;
+}
+
+/* ---------------- 画布 ---------------- */
+.canvas { position: absolute; top: 54px; left: 0; right: 0; bottom: 0; overflow: hidden; }
+.canvas svg.stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+.canvas .pic { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); }
+
+/* 透明棋盘格（裁剪/抠图后） */
+.checker {
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg,#d9dde2 25%,transparent 25%),
+    linear-gradient(-45deg,#d9dde2 25%,transparent 25%),
+    linear-gradient(45deg,transparent 75%,#d9dde2 75%),
+    linear-gradient(-45deg,transparent 75%,#d9dde2 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+
+/* ---------------- 底部 Dock（纯图标） ---------------- */
+.dock {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  background: rgba(251,250,247,.98); border: 1px solid #e9e4dc; border-radius: 14px;
+  box-shadow: 0 8px 26px rgba(20,26,34,.18);
+  display: flex; align-items: center; gap: 3px; padding: 6px;
+}
+.dock button {
+  width: 44px; height: 44px; border: none; background: transparent; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  color: #6b6660; cursor: pointer; position: relative;
+}
+.dock button:hover { background: #f1efe8; }
+.dock button.on { background: #ffefe2; color: #ea6a0c; }
+/* 新功能：橙色图标；高级功能：金色图标 + 右下小金点（均为图形，无文字） */
+.dock button.new { color: #f97316; }
+.dock button.new.on { color: #ea6a0c; }
+.dock button.pro { color: #b98116; }
+.dock button.pro::after {
+  content: ""; position: absolute; right: 7px; bottom: 7px;
+  width: 5px; height: 5px; border-radius: 50%; background: #e8a33d;
+}
+.dock .sep { width: 1px; height: 26px; background: #e9e4dc; margin: 0 3px; }
+
+/* ---------------- 右侧样式面板 ---------------- */
+.panel {
+  position: absolute; right: 16px; top: 70px; width: 236px;
+  background: #fbfaf7; border: 1px solid #e9e4dc; border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(20,26,34,.18); padding: 13px;
+}
+.panel .ph {
+  font-size: 12.5px; font-weight: 700; padding-bottom: 9px; margin-bottom: 10px;
+  border-bottom: 1px solid #eeeae2; display: flex; align-items: center; gap: 6px;
+}
+.panel .ph i {
+  font-style: normal; font-size: 9px; background: #f97316; color: #fff;
+  border-radius: 4px; padding: 2px 5px; font-weight: 700;
+}
+.panel .ph i.gold { background: #e8a33d; }
+.panel .lab { font-size: 10.5px; color: #6b6660; margin: 11px 0 5px; font-weight: 600; }
+.panel .lab:first-of-type { margin-top: 0; }
+.panel .row { display: flex; gap: 6px; }
+.panel .chip {
+  flex: 1; height: 27px; border: 1px solid #e9e4dc; background: #fff; border-radius: 7px;
+  font-size: 10.5px; color: #6b6660; display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.panel .chip.on { background: #ffefe2; border-color: #f2c9a5; color: #ea6a0c; font-weight: 700; }
+.panel .chip.gold.on { background: #fff4e2; border-color: #f0d7a8; color: #b98116; }
+.panel .swatch { display: flex; gap: 5px; align-items: center; margin-bottom: 4px; }
+.panel .sw { width: 22px; height: 22px; border-radius: 6px; border: 2px solid #fff; box-shadow: 0 0 0 1px #e9e4dc; }
+.panel .sw.on { box-shadow: 0 0 0 2px #f97316; }
+.panel input[type=range] { width: 100%; accent-color: #f97316; }
+.panel .valrow { display: flex; justify-content: space-between; font-size: 10px; color: #a39a90; margin-top: 6px; }
+.panel .bigbtn {
+  width: 100%; height: 32px; border: none; border-radius: 8px; margin-top: 12px;
+  background: #f97316; color: #fff; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.panel .bigbtn.dark { background: #1c1c1e; }
+.panel .bigbtn.ghost { background: #f1efe8; color: #6b6660; }
+.panel .hintline { font-size: 9.5px; color: #a39a90; line-height: 1.6; margin-top: 8px; }
+.panel .proline {
+  font-size: 9.5px; color: #b98116; background: #fff4e2; border: 1px solid #f0d7a8;
+  border-radius: 6px; padding: 6px 7px; line-height: 1.5; margin-top: 9px;
+}
+
+/* ---------------- 画布内的标注 ---------------- */
+.tag {
+  position: absolute; font-size: 10px; color: #ea6a0c; background: rgba(255,255,255,.9);
+  border: 1px solid #f2c9a5; border-radius: 5px; padding: 2px 6px; white-space: nowrap;
+}
+.tag.dark { color: #4b4b50; border-color: #cfd4da; }
+
+/* ---------------- 说明页 ---------------- */
+.wrap { max-width: 1120px; margin: 0 auto; }
+h1 { font-size: 24px; font-weight: 700; }
+.lede { margin-top: 9px; font-size: 13.5px; line-height: 1.8; color: #6b6660; }
+.row { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 26px; }
+.item { width: 542px; background: #fff; border: 1px solid #e5dfd3; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 14px rgba(80,66,48,.06); }
+.item.wide { width: 1102px; }
+.shot { background: #e9eef2; overflow: hidden; }
+.shot img { width: 100%; display: block; }
+.cap { padding: 12px 16px 14px; border-top: 1px solid #efeae1; }
+.cap b { font-size: 13.5px; }
+.cap span { display: block; font-size: 12px; color: #8a827a; margin-top: 4px; line-height: 1.6; }
+.note { margin-top: 30px; background: #fff; border: 1px solid #e5dfd3; border-left: 3px solid #f97316; border-radius: 9px; padding: 15px 18px; font-size: 12.5px; line-height: 1.9; color: #57524c; }
+.note b { color: #1c1c1e; }

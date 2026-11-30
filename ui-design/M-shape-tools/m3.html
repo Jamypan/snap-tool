@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>抠图 · 自动 / 手动 · 透明</title>
+<link rel="stylesheet" href="_style.css">
+</head>
+<body class="scene">
+<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7H5V3"/><path d="M5 7a8 8 0 1 1-1 7"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 7h4V3"/><path d="M19 7a8 8 0 1 0 1 7"/></symbol>
+<symbol id="i-rotcw" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 1 6"/><path d="M20 3v5h-5"/></symbol>
+<symbol id="i-rotccw" viewBox="0 0 24 24"><path d="M4 8a8 8 0 1 1-1 6"/><path d="M4 3v5h5"/></symbol>
+<symbol id="i-fliph" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7L4 12l4 5M16 7l4 5-4 5"/></symbol>
+<symbol id="i-flipv" viewBox="0 0 24 24"><path d="M3 12h18"/><path d="M7 8l5-4 5 4M7 16l5 4 5-4"/></symbol>
+<symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/></symbol>
+<symbol id="i-actual" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3l14 8-6 1.5L10.5 19z"/></symbol>
+<symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/></symbol>
+<symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+<symbol id="i-polygon" viewBox="0 0 24 24"><path d="M12 3l9 7-3.5 11h-11L3 10z"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/></symbol>
+<symbol id="i-cutout" viewBox="0 0 24 24"><path d="M5 20l8-8"/><path d="M16 3v3M16 12v3M12.5 7.5h3M19.5 7.5h-3M13.2 4.7l1.9 1.9M18.9 10.3l1.9 1.9"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19L19 5M12 5h7v7"/></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 18c2-6 4-9 6-9s2 4 4 4 4-5 6-7"/></symbol>
+<symbol id="i-mosaic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8 19h8"/></symbol>
+</defs></svg>
+<div class="frame">
+  <div class="editor">
+
+    <div class="topbar">
+      <div class="seg"><button title="撤销"><svg class="ico"><use href="#i-undo"/></svg></button><button title="重做"><svg class="ico"><use href="#i-redo"/></svg></button></div>
+      <div class="spacer"></div>
+      <div class="act" title="放大"><svg class="ico sm"><use href="#i-zoom"/></svg></div><div class="act" title="实际大小"><svg class="ico sm"><use href="#i-actual"/></svg></div>
+      <button class="act hot" title="复制"><svg class="ico"><use href="#i-copy"/></svg></button>
+      <div class="winctl"><i>—</i><i>□</i><i>×</i></div>
+    </div>
+
+    <div class="canvas checker">
+      <!-- 抠出的主体：一只猫（纯色形状示意），背景已透明 -->
+      <svg class="stage" viewBox="0 0 1140 646" preserveAspectRatio="none">
+        <!-- 主体：猫的剪影（示意） -->
+        <g transform="translate(470,170)">
+          <path d="M40 60 L20 10 L70 45 L110 45 L160 10 L140 60
+                   C 175 80, 180 150, 145 185 C 110 215, 70 215, 35 185
+                   C 0 150, 5 80, 40 60 Z" fill="#c98b3f"/>
+          <path d="M40 60 L30 25 L65 50 Z" fill="#e0a45c"/>
+          <path d="M140 60 L150 25 L115 50 Z" fill="#e0a45c"/>
+          <circle cx="72" cy="110" r="6" fill="#1c1c1e"/>
+          <circle cx="108" cy="110" r="6" fill="#1c1c1e"/>
+          <path d="M90 128 l-8 8 h16 z" fill="#7a4b2a"/>
+          <path d="M90 136 q-14 14 -26 4 M90 136 q14 14 26 4" stroke="#7a4b2a" stroke-width="2" fill="none"/>
+          <!-- 手动补笔刷标记：需保留的毛发边缘 -->
+          <path d="M28 150 q-16 8 -10 26 q12 8 20 -6" fill="none" stroke="#34c759" stroke-width="6" stroke-dasharray="4 3" opacity="0.85"/>
+          <circle cx="36" cy="170" r="13" fill="#34c759" fill-opacity="0.18" stroke="#34c759" stroke-width="1.5"/>
+        </g>
+      </svg>
+
+      <div class="tag" style="left:250px; top:96px">背景已抠除 · 透明</div>
+      <div class="tag dark" style="left:640px; top:360px">绿色圈 = 手动补回的边缘</div>
+
+      <div class="panel">
+        <div class="ph">智能抠图 <i>高级</i></div>
+        <div class="lab">第一步 · 自动识别主体</div>
+        <button class="bigbtn">一键自动抠图</button>
+        <div class="hintline">自动分离主体与背景，结果直接变透明。</div>
+        <div class="lab">第二步 · 手动修正</div>
+        <div class="row">
+          <div class="chip on" style="color:#237a3b;background:#eaf7ee;border-color:#bfe3c9">✚ 保留</div>
+          <div class="chip" style="color:#b23b3b">✖ 擦除</div>
+        </div>
+        <div class="valrow"><span>笔刷大小</span><span>26 px</span></div>
+        <input type="range" min="2" max="80" value="26">
+        <div class="lab">边缘优化</div>
+        <div class="row">
+          <div class="chip on">细化边缘</div>
+          <div class="chip">去白边</div>
+        </div>
+        <div class="valrow"><span>边缘平滑</span><span>中</span></div>
+        <input type="range" min="0" max="100" value="50">
+        <div class="proline">抠图在本机完成，不联网、不上传图片。</div>
+        <button class="bigbtn dark">完成抠图</button>
+      </div>
+
+      <div class="dock">
+        <button title="选择"><svg class="ico"><use href="#i-select"/></svg></button><button title="矩形"><svg class="ico"><use href="#i-rect"/></svg></button><button title="椭圆"><svg class="ico"><use href="#i-ellipse"/></svg></button>
+        <button title="多边形"><svg class="ico"><use href="#i-polygon"/></svg></button><button title="裁剪"><svg class="ico"><use href="#i-clip"/></svg></button>
+        <button class="on new pro" title="抠图"><svg class="ico"><use href="#i-cutout"/></svg></button>
+        <button title="箭头"><svg class="ico"><use href="#i-arrow"/></svg></button><button title="直线"><svg class="ico"><use href="#i-line"/></svg></button><button title="画笔"><svg class="ico"><use href="#i-pen"/></svg></button>
+        <button title="马赛克"><svg class="ico"><use href="#i-mosaic"/></svg></button><button title="文字"><svg class="ico"><use href="#i-text"/></svg></button>
+        <div class="sep"></div><button title="撤销"><svg class="ico"><use href="#i-undo"/></svg></button>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

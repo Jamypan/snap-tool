@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""matting.py —— VA54 本机智能抠图（不联网、不上传、不依赖额外模型）。
+
+只用已随程序打包的 cv2 + numpy：
+  - auto_matting()   ：GrabCut 矩形初始化，分离主体与背景
+  - brush_alpha()    ：保留 / 擦除笔刷，直接改 alpha
+  - refine_edges()   ：细化边缘（形态学 + 轻度锐化）
+  - remove_white_fringe()：去白边（边缘颜色向主体内缩）
+  - smooth_edges()   ：边缘平滑（小半径高斯）
+  - apply_alpha_mask()：形状裁剪用的 alpha 遮罩
+
+约定：QImage 统一转成 Format_ARGB32 再取 bits()。小端 Windows 上 4 字节
+顺序为 BGRA，所以 arr[:, :, 3] 就是 alpha。全程 numpy 运算，无网络调用。
+"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from PySide6.QtGui import QImage
+
+__all__ = [
+    "auto_matting", "brush_alpha", "refine_edges", "remove_white_fringe",
+    "smooth_edges", "apply_alpha_mask", "qimage_to_bgra", "bgra_to_qimage",
+]
+
+
+def qimage_to_bgra(img: QImage) -> np.ndarray:
+    """QImage -> 可写的 BGRA numpy 数组（独立副本）。"""
+    src = img if img.format() == QImage.Format_ARGB32 else img.convertToFormat(
+        QImage.Format_ARGB32)
+    h, w = src.height(), src.width()
+    arr = np.frombuffer(src.bits(), dtype=np.uint8).reshape(h, w, 4)
+    return arr.copy()
+
+
+def bgra_to_qimage(arr: np.ndarray) -> QImage:
+    """BGRA numpy 数组 -> QImage(Format_ARGB32)。"""
+    arr = np.ascontiguousarray(arr, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    out = QImage(w, h, QImage.Format_ARGB32)
+    view = np.frombuffer(out.bits(), dtype=np.uint8).reshape(h, w, 4)
+    view[:] = arr
+    return out
+
+
+def auto_matting(img: QImage, margin: float = 0.10,
+                 iters: int = 5) -> QImage:
+    """本机一键抠图：中心矩形初始化 GrabCut，只改 alpha，保留原始 RGB。"""
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    if h < 8 or w < 8:
+        return bgra_to_qimage(arr)
+    bgr = np.ascontiguousarray(arr[:, :, :3])
+    m = int(round(min(h, w) * max(0.02, min(0.3, margin))))
+    rect = (m, m, max(2, w - 2 * m), max(2, h - 2 * m))
+    gc_mask = np.zeros((h, w), dtype=np.uint8)
+    bgd = np.zeros((1, 65), dtype=np.float64)
+    fgd = np.zeros((1, 65), dtype=np.float64)
+    try:
+        cv2.grabCut(bgr, gc_mask, rect, bgd, fgd, max(1, iters),
+                    cv2.GC_INIT_WITH_RECT)
+    except cv2.error:
+        # 极端图像（全黑 / 单色）GrabCut 可能失败，退回不改动
+        return bgra_to_qimage(arr)
+    fg = (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)
+    alpha = np.where(fg, 255, 0).astype(np.uint8)
+    # 3x3 高斯让硬边略微柔和，避免锯齿
+    alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
+    arr[:, :, 3] = alpha
+    return bgra_to_qimage(arr)
+
+
+def brush_alpha(img: QImage, cx: int, cy: int, radius: int,
+                value: int) -> QImage:
+    """笔刷修正：圆形区域内 alpha 设为 value（255=保留，0=擦除）。"""
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    r = max(1, int(radius))
+    yy, xx = np.ogrid[:h, :w]
+    disk = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+    arr[:, :, 3][disk] = int(255 if value else 0)
+    return bgra_to_qimage(arr)
+
+
+def refine_edges(img: QImage, strength: int = 2) -> QImage:
+    """细化边缘：小半径开运算去孤立噪点，再用原 alpha 补回主体轮廓。"""
+    arr = qimage_to_bgra(img)
+    alpha = arr[:, :, 3]
+    k = max(1, int(strength))
+    kernel = np.ones((k, k), dtype=np.uint8)
+    cleaned = cv2.morphologyEx(alpha, cv2.MORPH_OPEN, kernel)
+    # 只在「孤立的半透明噪点」处收敛，主体内部保持原样
+    alpha[(alpha > 0) & (alpha < 200) & (cleaned == 0)] = 0
+    arr[:, :, 3] = alpha
+    return bgra_to_qimage(arr)
+
+
+def remove_white_fringe(img: QImage, strength: int = 3) -> QImage:
+    """去白边：把靠近透明边缘的偏白像素向内侧相邻主体色收敛。"""
+    arr = qimage_to_bgra(img)
+    alpha = arr[:, :, 3]
+    if alpha.max() == 0:
+        return bgra_to_qimage(arr)
+    edge = cv2.morphologyEx(alpha, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    band = (edge > 0) & (alpha >= 40)
+    if not np.any(band):
+        return bgra_to_qimage(arr)
+    # 用 3x3 中值滤波压掉白亮毛边，只对边缘带生效
+    median = cv2.medianBlur(arr[:, :, :3], 3)
+    t = max(1, min(10, int(strength))) / 10.0
+    orig = arr[:, :, :3].astype(np.float32)
+    med = median.astype(np.float32)
+    arr[:, :, :3] = np.where(
+        band[:, :, None], (orig * (1 - t) + med * t).astype(np.uint8),
+        arr[:, :, :3])
+    return bgra_to_qimage(arr)
+
+
+def smooth_edges(img: QImage, level: int = 3) -> QImage:
+    """边缘平滑：0=不处理；数值越大高斯半径越大。"""
+    arr = qimage_to_bgra(img)
+    level = max(0, min(10, int(level)))
+    if level:
+        k = 3 + 2 * (level // 3)
+        arr[:, :, 3] = cv2.GaussianBlur(arr[:, :, 3], (k, k), 0)
+    return bgra_to_qimage(arr)
+
+
+def apply_alpha_mask(img: QImage, mask: np.ndarray,
+                     feather: int = 0, keep_inside: bool = True) -> QImage:
+    """形状裁剪：把 8 位灰度遮罩乘到 base 的 alpha 上。
+
+    mask 中 255 = 保留，0 = 透明。keep_inside=False 时取反。
+    feather 是高斯半径（像素），0 表示硬边。
+    """
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    m = np.asarray(mask, dtype=np.uint8)
+    if m.shape != (h, w):
+        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+    if feather > 0:
+        k = max(3, int(feather) * 2 + 1)
+        m = cv2.GaussianBlur(m, (k, k), 0)
+    if not keep_inside:
+        m = 255 - m
+    arr[:, :, 3] = ((arr[:, :, 3].astype(np.float32) * m.astype(np.float32)
+                     / 255.0)).astype(np.uint8)
+    return bgra_to_qimage(arr)
