@@ -19,9 +19,97 @@ import numpy as np
 from PySide6.QtGui import QImage
 
 __all__ = [
-    "auto_matting", "brush_alpha", "refine_edges", "remove_white_fringe",
+    "auto_matting", "detect_subject", "refine_subject", "apply_subject_alpha",
+    "brush_alpha", "refine_edges", "remove_white_fringe",
     "smooth_edges", "apply_alpha_mask", "qimage_to_bgra", "bgra_to_qimage",
 ]
+
+
+def _grab_cut(bgr: np.ndarray, gc_mask: np.ndarray, rect=None,
+              iters: int = 5):
+    """GrabCut 包装：失败返回 None，成功返回 (gc_mask, GCMaskModel)。"""
+    bgd = np.zeros((1, 65), dtype=np.float64)
+    fgd = np.zeros((1, 65), dtype=np.float64)
+    try:
+        if rect is not None:
+            cv2.grabCut(bgr, gc_mask, rect, bgd, fgd, max(1, iters),
+                        cv2.GC_INIT_WITH_RECT)
+        else:
+            cv2.grabCut(bgr, gc_mask, None, bgd, fgd, max(1, iters),
+                        cv2.GC_INIT_WITH_MASK)
+    except cv2.error:
+        return None
+    return gc_mask
+
+
+def _preview_of(gc_mask: np.ndarray) -> np.ndarray:
+    """GrabCut 掩码 -> 0/255 前景预览（确定前景 + 可能前景）。"""
+    return np.where(
+        (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0
+    ).astype(np.uint8)
+
+
+def mask_edge(preview: np.ndarray) -> np.ndarray:
+    """主体选区的边界像素（0/255），用于高亮描边。"""
+    inner = cv2.erode(preview, np.ones((3, 3), np.uint8))
+    return ((preview > 0) & (inner == 0)).astype(np.uint8) * 255
+
+
+def detect_subject(img: QImage, margin: float = 0.10,
+                   iters: int = 5):
+    """自动识别主体：GrabCut 矩形初始化，只算选区不改 alpha。
+
+    返回 (gc_mask, preview)；失败（极端单色图）返回 None。
+    """
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    if h < 8 or w < 8:
+        return None
+    bgr = np.ascontiguousarray(arr[:, :, :3])
+    m = int(round(min(h, w) * max(0.02, min(0.3, margin))))
+    rect = (m, m, max(2, w - 2 * m), max(2, h - 2 * m))
+    gc_mask = np.zeros((h, w), dtype=np.uint8)
+    gc_mask = _grab_cut(bgr, gc_mask, rect, iters)
+    if gc_mask is None:
+        return None
+    return gc_mask, _preview_of(gc_mask)
+
+
+def refine_subject(img: QImage, gc_mask: np.ndarray,
+                   add_mask: np.ndarray | None = None,
+                   rm_mask: np.ndarray | None = None,
+                   iters: int = 3):
+    """用笔刷种子迭代 GrabCut：绿色加入 / 红色剔除，返回新 (gc, preview)。
+
+    add_mask 中 255 的像素强制为确定前景，rm_mask 中 255 的像素强制为
+    确定背景，然后以 GC_INIT_WITH_MASK 重算；失败返回 None（保持原选区）。
+    """
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    if gc_mask.shape != (h, w):
+        return None
+    bgr = np.ascontiguousarray(arr[:, :, :3])
+    gc = gc_mask.copy()
+    if add_mask is not None and add_mask.shape == (h, w):
+        gc[add_mask > 0] = cv2.GC_FGD
+    if rm_mask is not None and rm_mask.shape == (h, w):
+        gc[rm_mask > 0] = cv2.GC_BGD
+    gc = _grab_cut(bgr, gc, None, iters)
+    if gc is None:
+        return None
+    return gc, _preview_of(gc)
+
+
+def apply_subject_alpha(img: QImage, preview: np.ndarray) -> QImage:
+    """确认抠图：把 0/255 选区写到 alpha（3x3 高斯让硬边略微柔和）。"""
+    arr = qimage_to_bgra(img)
+    m = np.asarray(preview, dtype=np.uint8)
+    if m.shape != arr.shape[:2]:
+        m = cv2.resize(m, (arr.shape[1], arr.shape[0]),
+                       interpolation=cv2.INTER_NEAREST)
+    alpha = cv2.GaussianBlur(np.where(m > 0, 255, 0).astype(np.uint8), (3, 3), 0)
+    arr[:, :, 3] = alpha
+    return bgra_to_qimage(arr)
 
 
 def qimage_to_bgra(img: QImage) -> np.ndarray:

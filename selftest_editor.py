@@ -8553,7 +8553,7 @@ def test_v54_shape_clip_matting() -> None:
     SE.require_pro = lambda parent=None: (calls.append(1) or False)
     try:
         denied_clip = gc.apply_clip()
-        denied_matte = gc.auto_matte()
+        denied_matte = gc.apply_matte()
     finally:
         SE.require_pro = orig_gate
     v9 = (not denied_clip and not denied_matte and len(calls) >= 2
@@ -8590,9 +8590,8 @@ def test_v54_shape_clip_matting() -> None:
         "裁剪依据", "裁剪方式", "保留内部（剪掉外部）",
         "保留外部（剪掉内部）", "边缘羽化", "应用裁剪", "撤销裁剪",
         "一键自动抠图", "保留", "擦除", "笔刷大小", "边缘优化",
-        "第一步 · 框选抠图范围",
-        "在图上拖动框出主体，拖动四角或选区内可调整范围；不框选则对全图自动识别。",
-        "按选区抠图",
+        "第一步 · 识别主体", "加入主体", "从主体剔除", "重新识别", "执行抠图",
+        "已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，红色从主体剔除，松开笔刷即自动更新边缘。",
         "细化边缘", "去白边", "边缘平滑", "完成抠图",
         "抠图在本机完成，不联网、不上传图片。",
         "专业版包含 9 项高级功能",
@@ -8700,7 +8699,7 @@ def test_v54_shape_clip_matting() -> None:
            all(ok for _name, ok in flows) and undo_ok,
            f"{flows} 撤销={undo_ok}")
 
-    # V16 VA54.1 PS 式抠图选区：真实鼠标框选 / 内部拖动 / 四角缩放 / 重新框选
+    # V16 VA54.1 选择主体式抠图：进入工具自动识别 + 边缘高亮 + 笔刷加选/减选
     def _mdrag(cv2, p1, p2):
         q1 = cv2._to_screen(p1)
         q2 = cv2._to_screen(p2)
@@ -8715,62 +8714,67 @@ def test_v54_shape_clip_matting() -> None:
             QEvent.MouseButtonRelease, QPointF(q2.x(), q2.y()),
             Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
 
-    mc = Canvas(QImage(300, 300, QImage.Format_RGB32), [])
-    mc.base.fill(0xffffffff)
-    mc.resize(800, 600)
-    mc.show()
-    app.processEvents()
-    mc._set_tool("matte")
-    _mdrag(mc, QPoint(60, 60), QPoint(200, 200))
-    sel_ok = mc._matte_sel == QRect(60, 60, 141, 141)
-    _mdrag(mc, QPoint(100, 100), QPoint(110, 115))     # 选区内拖 → 整体移动
-    move_ok = mc._matte_sel == QRect(70, 75, 141, 141)
-    br = mc._matte_sel.bottomRight() if mc._matte_sel else QPoint()
-    _mdrag(mc, QPoint(br.x(), br.y()), QPoint(250, 240))   # 拖 se 角缩放
-    resize_ok = mc._matte_sel == QRect(70, 75, 181, 166)
-    _mdrag(mc, QPoint(5, 5), QPoint(50, 50))           # 选区外重新框选
-    renew_ok = mc._matte_sel == QRect(5, 5, 46, 46)
-    record("V16 抠图选区框选/移动/四角缩放/重新框选",
-           sel_ok and move_ok and resize_ok and renew_ok,
-           f"框选={sel_ok} 移动={move_ok} 缩放={resize_ok} 重框={renew_ok}")
+    def subject_canvas(sz=300):
+        c = Canvas(QImage(sz, sz, QImage.Format_ARGB32), [])
+        c.base.fill(0xff303030)                      # 深灰背景
+        arr = np.frombuffer(c.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+        a = sz // 3
+        arr[a:2 * a, a:2 * a, :3] = (245, 245, 245)  # 中央浅色方块主体
+        c.resize(600, 600)
+        c.show()
+        app.processEvents()
+        return c
 
-    # V17 按选区抠图 + 调整选区后重抠（以首次原图为底）+ 撤销
-    m2 = Canvas(QImage(200, 200, QImage.Format_ARGB32), [])
-    m2.base.fill(0xffe8e8e8)
-    arr = np.frombuffer(m2.base.bits(), dtype=np.uint8).reshape(200, 200, 4)
-    arr[40:120, 40:120, :3] = (40, 200, 60)
+    mc = subject_canvas()
+    mc._set_tool("matte")               # 进入工具立即自动识别主体
+    prev = mc._matte_preview
+    det_ok = (prev is not None and mc._matte_overlay is not None
+              and prev[150, 150] == 255 and prev[10, 10] == 0)
+    # 绿色笔刷把背景角加入主体选区（松手自动重算）
+    mc._matte_brush = "keep"
+    _mdrag(mc, QPoint(20, 20), QPoint(28, 28))
+    add_ok = mc._matte_add is not None and mc._matte_add[24, 24] == 255
+    add_upd = mc._matte_preview is not None and mc._matte_preview[24, 24] == 255
+    # 红色笔刷把主体中心从选区剔除（松手自动重算）
+    mc._matte_brush = "erase"
+    _mdrag(mc, QPoint(145, 145), QPoint(155, 155))
+    rm_paint = mc._matte_rm is not None and mc._matte_rm[150, 150] == 255
+    rm_upd = mc._matte_preview is not None and mc._matte_preview[150, 150] == 0
+    record("V16 选择主体式抠图：自动识别+边缘高亮+笔刷加选减选自动更新",
+           det_ok and add_ok and add_upd and rm_paint and rm_upd,
+           f"识别={det_ok} 加选={add_ok} 加选重算={add_upd} "
+           f"减选={rm_paint} 减选重算={rm_upd}")
+
+    # V17 执行抠图：确认后才写 alpha，撤销可恢复，二阶段笔刷修正可用
+    m2 = subject_canvas(200)
     m2._set_tool("matte")
-    m2._matte_sel = QRect(30, 30, 100, 100)
-    ok1 = m2.auto_matte()
-    out_in = alpha_at(m2.base, 80, 80) > 200          # 选区内的绿主体保留
-    out_bg = alpha_at(m2.base, 10, 10) < 20           # 选区外透明
-    m2._matte_sel = QRect(150, 150, 40, 40)           # 换到空白区重新抠
-    ok2 = m2.auto_matte()
-    regone = alpha_at(m2.base, 80, 80) < 20           # 绿主体不再保留
-    m2.undo()                                          # 回到第一次抠图后
-    back = alpha_at(m2.base, 80, 80) > 200
-    record("V17 按选区抠图且调整选区后重抠可撤销",
-           ok1 and ok2 and out_in and out_bg and regone and back
-           and m2._matte_source is not None,
-           f"run1内={out_in} 外={out_bg} 重抠={regone} 撤销={back}")
+    ok_run = m2.apply_matte()
+    in_a = alpha_at(m2.base, 100, 100) > 200      # 主体保留
+    out_a = alpha_at(m2.base, 15, 15) < 20        # 背景透明
+    stage_ok = m2._matte_active and m2._matte_source is not None
+    m2.undo()
+    back = alpha_at(m2.base, 100, 100) == 255     # 撤销恢复原图
+    m2._matte_brush = "erase"
+    m2._matte_paint(QPoint(100, 100))             # 二阶段擦除笔刷
+    erased = alpha_at(m2.base, 100, 100) < 20
+    record("V17 确认抠图写alpha可撤销且二阶段笔刷修正",
+           ok_run and in_a and out_a and stage_ok and back and erased,
+           f"执行={ok_run} 内={in_a} 外={out_a} 阶段={stage_ok} "
+           f"撤销={back} 擦除={erased}")
 
-    # V18 完成抠图 / 切换工具时清掉选区与抠图底图
-    m3 = Canvas(QImage(120, 120, QImage.Format_ARGB32), [])
-    m3.base.fill(0xffffffff)
+    # V18 完成抠图 / 切换工具时清空选区状态
+    m3 = subject_canvas(150)
     m3._set_tool("matte")
-    m3._matte_sel = QRect(10, 10, 60, 60)
-    m3._matte_source = m3.base.copy()
+    has = m3._matte_preview is not None
     m3._set_tool("select")
-    cleared = m3._matte_sel is None and m3._matte_source is None
+    cleared = m3._matte_preview is None and m3._matte_source is None
     m3._set_tool("matte")
-    m3._matte_sel = QRect(10, 10, 60, 60)
-    m3._matte_source = m3.base.copy()
-    m3._matte_active = True            # 抠图已完成，处于笔刷修正态
+    m3._matte_active = True             # 已确认抠图，处于二阶段
     fin = m3.finish_matte()
-    fin_ok = (fin and m3._matte_sel is None
-              and m3._matte_source is None and not m3._matte_active)
-    record("V18 完成抠图/切换工具清空选区", cleared and fin_ok,
-           f"切工具={cleared} 完成={fin_ok}")
+    fin_ok = (fin and not m3._matte_active
+              and m3._matte_preview is None and m3._matte_source is None)
+    record("V18 完成抠图/切换工具清空选区状态", has and cleared and fin_ok,
+           f"识别={has} 切工具={cleared} 完成={fin_ok}")
 
 
 def test_w_delete_boolean() -> None:

@@ -1838,20 +1838,21 @@ class StylePanel(QWidget):
 
         # --- 智能抠图 ---
         self._matte_section = _section("智能抠图", pro=True)
-        self._matte_step1 = QLabel(t("第一步 · 框选抠图范围"))
+        self._matte_step1 = QLabel(t("第一步 · 识别主体"))
         root.addWidget(self._matte_step1)
-        self._matte_hint = QLabel(
-            t("在图上拖动框出主体，拖动四角或选区内可调整范围；"
-              "不框选则对全图自动识别。"))
+        self._matte_hint = QLabel(t(
+            "已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，"
+            "红色从主体剔除，松开笔刷即自动更新边缘。"))
         self._matte_hint.setWordWrap(True)
         root.addWidget(self._matte_hint)
-        self._matte_auto_btn = _button("按选区抠图", "matte_auto", True, "primary")
-        self._matte_step2 = QLabel(t("第二步 · 手动修正"))
-        root.addWidget(self._matte_step2)
-        self._matte_keep_btn = _button("保留", "matte_brush", "keep", "active")
-        self._matte_erase_btn = _button("擦除", "matte_brush", "erase", "active")
+        self._matte_redo_btn = _button("重新识别", "matte_redo", True, "active")
+        self._matte_keep_btn = _button("加入主体", "matte_brush", "keep", "active")
+        self._matte_erase_btn = _button("从主体剔除", "matte_brush", "erase", "active")
         self._matte_size_label, self._matte_size_slider = _slider(
             "笔刷大小", "matte_size", 4, 80, 26)
+        self._matte_auto_btn = _button("执行抠图", "matte_auto", True, "primary")
+        self._matte_step2 = QLabel(t("第二步 · 手动修正"))
+        root.addWidget(self._matte_step2)
         self._matte_opt_label = QLabel(t("边缘优化"))
         root.addWidget(self._matte_opt_label)
         self._matte_refine_btn = _button("细化边缘", "matte_refine", True, "active")
@@ -1908,9 +1909,10 @@ class StylePanel(QWidget):
         ] + list(self._clip_shape_btns.values())
         self._matte_only = [
             self._matte_section, self._matte_step1, self._matte_hint,
-            self._matte_auto_btn,
-            self._matte_step2, self._matte_keep_btn, self._matte_erase_btn,
+            self._matte_redo_btn, self._matte_keep_btn, self._matte_erase_btn,
             self._matte_size_label, self._matte_size_slider,
+            self._matte_auto_btn,
+            self._matte_step2,
             self._matte_opt_label, self._matte_refine_btn, self._matte_dewhite_btn,
             self._matte_smooth_label, self._matte_smooth_slider,
             self._matte_privacy, self._matte_done_btn,
@@ -2035,14 +2037,15 @@ class StylePanel(QWidget):
         self._clip_undo_btn.setText(t("撤销裁剪"))
         self._clip_tip.setText(t("透明区保存为 PNG 时保留；另存 JPG 会自动填白。"))
         self._matte_section.setText(t("智能抠图") + "  ·  " + t("高级"))
-        self._matte_step1.setText(t("第一步 · 框选抠图范围"))
+        self._matte_step1.setText(t("第一步 · 识别主体"))
         self._matte_hint.setText(
-            t("在图上拖动框出主体，拖动四角或选区内可调整范围；"
-              "不框选则对全图自动识别。"))
-        self._matte_auto_btn.setText(t("按选区抠图"))
+            t("已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，"
+              "红色从主体剔除，松开笔刷即自动更新边缘。"))
+        self._matte_redo_btn.setText(t("重新识别"))
+        self._matte_auto_btn.setText(t("执行抠图"))
         self._matte_step2.setText(t("第二步 · 手动修正"))
-        self._matte_keep_btn.setText(t("保留"))
-        self._matte_erase_btn.setText(t("擦除"))
+        # 笔刷按钮文案随阶段变化（一阶段加选/减选，二阶段保留/擦除）
+        self.set_matte_stage(getattr(self, "_matte_stage2", False))
         self._matte_size_label.setText(t("笔刷大小"))
         self._matte_opt_label.setText(t("边缘优化"))
         self._matte_refine_btn.setText(t("细化边缘"))
@@ -2053,6 +2056,16 @@ class StylePanel(QWidget):
         self._delete_btn.setText(t("删除标注"))
 
     # ---------------------------------------------------------- 工具方法
+    def set_matte_stage(self, active: bool) -> None:
+        """VA54.1：抠图两阶段的笔刷按钮文案（画布在识别/确认后回调）。"""
+        self._matte_stage2 = bool(active)
+        if active:
+            self._matte_keep_btn.setText(t("保留"))
+            self._matte_erase_btn.setText(t("擦除"))
+        else:
+            self._matte_keep_btn.setText(t("加入主体"))
+            self._matte_erase_btn.setText(t("从主体剔除"))
+
     def _emit(self, key: str, value) -> None:
         self.style_changed.emit({key: value})
 
