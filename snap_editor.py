@@ -59,6 +59,9 @@ from snapeditor import (
     HANDLE_SIZE,
     MIN_SELECT,
     OcrLayer,
+    poly_next_vertex,
+    poly_prev_vertex,
+    poly_ring_bounds,
     polygon_path,
     shape_outline_path,
     OcrPanel,
@@ -385,6 +388,7 @@ class Canvas(QWidget):
         ns.angle = float(getattr(s, "angle", 0.0) or 0.0)
         ns.closed = bool(getattr(s, "closed", True))
         ns.smooth_flags = [bool(x) for x in getattr(s, "smooth_flags", [])]
+        ns.rings = [int(n) for n in (getattr(s, "rings", None) or [])]
         ns.curved_edges = {
             int(i): (QPointF(c[0]), QPointF(c[1]))
             for i, c in (getattr(s, "curved_edges", {}) or {}).items()
@@ -694,7 +698,7 @@ class Canvas(QWidget):
         self.boolean_op(mode)
 
     def boolean_op(self, mode: str) -> bool:
-        """对多选封闭图形做并 / 差 / 交 / 异或，结果是一条可编辑标注。"""
+        """对多选封闭图形做并 / 差 / 交 / 异或，结果是可编辑的多环多边形。"""
         if mode not in ("union", "subtract", "intersect", "xor"):
             return False
         shapes = [s for s in self._multi
@@ -721,14 +725,28 @@ class Canvas(QWidget):
                 result = a.subtracted(p).united(p.subtracted(a))
         if result.isEmpty():
             return False
+        # 布尔结果拆成顶点环（外环 + 挖孔环）：像普通多边形一样可以
+        # 拖锚点、双击边加曲线，而不是一条不可编辑的死路径。
+        pts: list[QPoint] = []
+        sizes: list[int] = []
+        for poly in result.toSubpathPolygons():
+            n = poly.count()
+            if n < 3:
+                continue
+            sizes.append(n)
+            pts.extend(
+                QPoint(int(round(pf.x())), int(round(pf.y()))) for pf in poly)
+        if not pts:
+            return False
         out = self._clone(shapes[0])
         out.kind = "polygon"
-        out.path = result
+        out.path = None
         out.rect = None
-        out.points = []
+        out.points = pts
+        out.rings = sizes
         out.angle = 0.0
         out.closed = True
-        out.smooth_flags = []
+        out.smooth_flags = [False] * len(pts)
         out.curved_edges = {}
         indices = [self.shapes.index(s) for s in shapes]
         snapshot = [self._clone(s) for s in shapes]
@@ -811,16 +829,24 @@ class Canvas(QWidget):
                         self._on_select_changed()
                         return True
                     continue
-                pts = list(s.points)
-                if pts and getattr(s, "closed", True):
-                    pts.append(pts[0])
-                if len(pts) >= 2 and self._near_any_seg(pos, pts, tol):
+                segs = self._poly_segments(s)
+                if any(self._near_seg(pos, a, b, tol) for a, b in segs):
                     self._selected = s
                     self._on_select_changed()
                     return True
         self._selected = None
         self._on_select_changed()
         return False
+
+    @staticmethod
+    def _poly_segments(s: Shape) -> list[tuple[QPoint, QPoint]]:
+        """多边形所有边（多环感知）：返回 [(起点, 终点), ...]。"""
+        segs: list[tuple[QPoint, QPoint]] = []
+        for start, n in poly_ring_bounds(s):
+            count = n if getattr(s, "closed", True) else n - 1
+            for i in range(start, start + count):
+                segs.append((s.points[i], s.points[poly_next_vertex(s, i)]))
+        return segs
 
     @staticmethod
     def _dist_to_seg(p: QPoint, a: QPoint, b: QPoint) -> float:
@@ -883,9 +909,7 @@ class Canvas(QWidget):
     def _poly_default_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
         """边的默认控制点：先沿边均匀分布，拖控制柄再改曲率。"""
         pts = s.points
-        n = len(pts)
-        j = (i + 1) % n
-        a, b = QPointF(pts[i]), QPointF(pts[j])
+        a, b = QPointF(pts[i]), QPointF(pts[poly_next_vertex(s, i)])
         d = b - a
         return (a + d / 3.0, a + d * 2.0 / 3.0)
 
@@ -893,11 +917,10 @@ class Canvas(QWidget):
     def _poly_smooth_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
         """平滑节点的控制点：用相邻点切线（Catmull-Rom 近似）。"""
         pts = s.points
-        n = len(pts)
-        p0 = QPointF(pts[(i - 1) % n])
+        p0 = QPointF(pts[poly_prev_vertex(s, i)])
         p1 = QPointF(pts[i])
-        p2 = QPointF(pts[(i + 1) % n])
-        p3 = QPointF(pts[(i + 2) % n])
+        p2 = QPointF(pts[poly_next_vertex(s, i)])
+        p3 = QPointF(pts[poly_next_vertex(s, poly_next_vertex(s, i))])
         return (p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0)
 
     def _poly_controls(self, s: Shape, i: int) -> tuple[QPointF, QPointF]:
@@ -917,19 +940,19 @@ class Canvas(QWidget):
         return None
 
     def _poly_hit_edge(self, pos: QPoint):
-        """双击边：返回多边形与最靠近的边序号。"""
+        """双击边：返回多边形与最靠近的边序号（多环感知）。"""
         tol = max(8, SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3))
         best = None
         best_d = tol + 1
         for s in self._poly_candidates():
-            n = len(s.points)
-            count = n if getattr(s, "closed", True) else n - 1
-            for i in range(count):
-                a = s.points[i]
-                b = s.points[(i + 1) % n]
-                d = self._dist_to_seg(pos, a, b)
-                if d < best_d:
-                    best_d, best = d, (s, i)
+            for start, n in poly_ring_bounds(s):
+                count = n if getattr(s, "closed", True) else n - 1
+                for i in range(start, start + count):
+                    a = s.points[i]
+                    b = s.points[poly_next_vertex(s, i)]
+                    d = self._dist_to_seg(pos, a, b)
+                    if d < best_d:
+                        best_d, best = d, (s, i)
         return best
 
     def set_poly_smooth(self, index: int, smooth: bool) -> bool:
@@ -942,11 +965,11 @@ class Canvas(QWidget):
             flags.append(False)
         flags[index] = bool(smooth)
         s.smooth_flags = flags
-        n = len(s.points)
-        for e in ((index - 1) % n, index):
+        # 与该锚点相连的两条边（边键 = 边起点顶点的全局下标）
+        for e in (poly_prev_vertex(s, index), index):
             if smooth:
                 s.curved_edges[e] = self._poly_smooth_controls(s, e)
-            elif not flags[e] and not flags[(e + 1) % n]:
+            elif not flags[e] and not flags[poly_next_vertex(s, e)]:
                 s.curved_edges.pop(e, None)
         self.update()
         return True
@@ -966,9 +989,10 @@ class Canvas(QWidget):
         s = self._selected
         if s is None or s.kind != "polygon" or not s.points:
             return False
-        n = len(s.points)
-        for i in range(n if getattr(s, "closed", True) else n - 1):
-            self.curve_poly_edge(s, i, on)
+        for start, n in poly_ring_bounds(s):
+            count = n if getattr(s, "closed", True) else n - 1
+            for i in range(start, start + count):
+                self.curve_poly_edge(s, i, on)
         return True
 
     # ------------------------------------------------------------ 形状四角
@@ -1431,6 +1455,10 @@ class Canvas(QWidget):
             self._draft.start = pos
             self._draft.end = pos
         else:
+            # 矩形 / 椭圆 / 马赛克：start/end 充当绘制锚点，
+            # 保证从任一角落起笔都能正确拖出形状
+            self._draft.start = pos
+            self._draft.end = pos
             self._draft.rect = QRect(pos, pos)
         self._mode = "drawing"
         # v36：真正开始绘制才显示“+”，松开鼠标后回到箭头
@@ -1456,8 +1484,7 @@ class Canvas(QWidget):
                 s.points[index] = QPoint(pos)
                 flags = getattr(s, "smooth_flags", []) or []
                 if index < len(flags) and flags[index]:
-                    n = len(s.points)
-                    for e in ((index - 1) % n, index):
+                    for e in (poly_prev_vertex(s, index), index):
                         s.curved_edges[e] = self._poly_smooth_controls(s, e)
             self._repaint()
             return
@@ -1544,7 +1571,9 @@ class Canvas(QWidget):
             elif d.kind in ("arrow", "line"):
                 d.end = pos
             else:
-                d.rect = QRect(d.rect.topLeft(), pos).normalized() if d.rect else QRect(pos, pos)
+                # 锚定按下的起点（而非运行中的左上角），四个角都能作为起笔点
+                d.rect = (QRect(d.start, pos).normalized()
+                          if d.start else QRect(pos, pos))
             self._repaint()
             return
 
@@ -1586,10 +1615,8 @@ class Canvas(QWidget):
                 if self._near_any_seg(pos, s.points, tol):
                     return True
             elif s.kind == "polygon":
-                pts = list(s.points)
-                if pts and getattr(s, "closed", True):
-                    pts.append(pts[0])
-                if len(pts) >= 2 and self._near_any_seg(pos, pts, tol):
+                segs = self._poly_segments(s)
+                if any(self._near_seg(pos, a, b, tol) for a, b in segs):
                     return True
         return False
 
@@ -1838,7 +1865,7 @@ class Canvas(QWidget):
                 for i in sorted((getattr(s, "curved_edges", {}) or {}).keys()):
                     c0, c1 = self._poly_controls(s, i)
                     a = self._to_screen(s.points[i])
-                    b = self._to_screen(s.points[(i + 1) % len(s.points)])
+                    b = self._to_screen(s.points[poly_next_vertex(s, i)])
                     s0 = self._to_screen(c0.toPoint())
                     s1 = self._to_screen(c1.toPoint())
                     p.drawLine(a, s0)

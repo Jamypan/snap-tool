@@ -8788,7 +8788,7 @@ def test_w_delete_boolean() -> None:
     fly._btns["union"].click()
     app.processEvents()
     done = (got.get("op") == "union" and len(tb.shapes) == 1
-            and tb.shapes[0].path is not None
+            and tb.shapes[0].rings and len(tb.shapes[0].points) >= 6
             and not fly.isVisible()
             and not tb.toolbar._bool_btn.isChecked())
     tb.undo()
@@ -8812,7 +8812,8 @@ def test_w_delete_boolean() -> None:
         cv._multi = [a, b]
         ok = cv.boolean_op(mode)
         out = cv.shapes[0] if cv.shapes else None
-        bb = out.path.boundingRect() if out is not None and out.path else QRectF()
+        bb = (shape_outline_path(out).boundingRect()
+              if out is not None and out.points else QRectF())
         same = (abs(bb.x() - expect.x()) < 1 and abs(bb.y() - expect.y()) < 1
                 and abs(bb.width() - expect.width()) < 1
                 and abs(bb.height() - expect.height()) < 1)
@@ -8843,20 +8844,20 @@ def test_w_delete_boolean() -> None:
     w6 = len(cv._multi) == 2
     record("W6 Ctrl 点击可多选封闭图形", w6, f"多选={len(cv._multi)}")
 
-    # W7 布尔结果可拖动、快照可还原 path
+    # W7 布尔结果可拖动、快照可还原
     cv = mk_canvas()
     a, b = rects(cv)
     cv._multi = [a, b]
     cv.boolean_op("union")
     out = cv.shapes[0]
-    before = QRectF(out.path.boundingRect())
+    before = QRectF(shape_outline_path(out).boundingRect())
     snap = cv._shape_geometry(out)
     cv._translate_shape(out, QPoint(10, 20))
-    moved = out.path.boundingRect()
+    moved = shape_outline_path(out).boundingRect()
     cv._restore_shape_geometry(out, snap)
     w7 = (abs(moved.x() - before.x() - 10) < 1
-          and abs(out.path.boundingRect().x() - before.x()) < 1)
-    record("W7 布尔结果可平移且快照还原 path", w7)
+          and abs(shape_outline_path(out).boundingRect().x() - before.x()) < 1)
+    record("W7 布尔结果可平移且快照还原", w7)
 
     # W8 无选集时不误操作
     cv = mk_canvas()
@@ -8884,6 +8885,112 @@ def test_w_delete_boolean() -> None:
     w10 = int(arr[145, 145, 1]) > 240 and int(arr[60, 60, 1]) < 20
     record("W10 差集结果挖空重叠区（填充不覆盖）", w10,
            f"洞G={arr[145,145,1]} 保留G={arr[60,60,1]}")
+
+    # W11 矩形 / 椭圆四个角都能作为起笔点（反向拖动不塌缩）
+    from PySide6.QtGui import QMouseEvent
+    from snapeditor import (poly_ring_bounds, poly_next_vertex,
+                            poly_prev_vertex, polygon_path as _ppath)
+
+    def drag_draw(cv2, p0, p1, tool):
+        cv2._set_tool(tool)
+
+        def ev(typ, ip, buttons):
+            sp = cv2._to_screen(QPoint(*ip))
+            return QMouseEvent(typ, QPointF(sp), Qt.LeftButton, buttons,
+                               Qt.NoModifier)
+
+        cv2.mousePressEvent(ev(QEvent.Type.MouseButtonPress, p0, Qt.LeftButton))
+        cv2.mouseMoveEvent(ev(QEvent.Type.MouseMove, p1, Qt.LeftButton))
+        cv2.mouseReleaseEvent(ev(QEvent.Type.MouseButtonRelease, p1, Qt.NoButton))
+
+    corners_ok = True
+    for tool in ("rect", "ellipse"):
+        for p0, p1 in (((200, 200), (80, 80)),    # 右下 → 左上
+                       ((80, 200), (200, 80)),    # 左下 → 右上
+                       ((200, 80), (80, 200))):   # 右上 → 左下
+            cv2 = mk_canvas()
+            drag_draw(cv2, p0, p1, tool)
+            d = cv2.shapes[-1] if cv2.shapes else None
+            r = d.rect if d is not None and d.rect else QRect()
+            # 视图缩放换算有 ±1~2px 取整误差，允许容差
+            good = (d is not None and d.rect is not None
+                    and abs(r.x() - 80) <= 2 and abs(r.y() - 80) <= 2
+                    and abs(r.width() - 120) <= 2
+                    and abs(r.height() - 120) <= 2)
+            corners_ok = corners_ok and good
+            if not good:
+                record(f"W11 {tool} 四角起笔", False, f"{p0}->{p1} rect={r}")
+    record("W11 矩形/椭圆四个角都能作为起笔点", corners_ok)
+
+    # W12 布尔结果可编辑：拆成多环顶点，锚点可拖、命中可用
+    cv = mk_canvas()
+    aa = Shape(kind="rect", rect=QRect(50, 50, 120, 120))
+    bb_ = Shape(kind="rect", rect=QRect(80, 80, 60, 60))   # 完全在内 → 挖孔
+    cv.shapes = [aa, bb_]
+    cv._multi = [aa, bb_]
+    cv.boolean_op("subtract")
+    out = cv.shapes[0]
+    rings_ok = (out.kind == "polygon" and out.path is None
+                and len(out.rings) == 2 and len(out.points) >= 8
+                and out.smooth_flags == [False] * len(out.points))
+    rb = poly_ring_bounds(out)
+    bounds_ok = (len(rb) == 2 and rb[0] == (0, out.rings[0])
+                 and rb[1][0] == out.rings[0]
+                 and sum(n for _, n in rb) == len(out.points))
+    nxt = poly_next_vertex(out, out.rings[0] - 1)
+    prv = poly_prev_vertex(out, out.rings[0])
+    # 环内回绕：外环末点 → 0；孔环首点 → 孔环末点（各环独立闭合）
+    wrap_ok = (nxt == 0 and prv == sum(out.rings) - 1
+               and poly_prev_vertex(out, 0) == out.rings[0] - 1)
+    p2 = _ppath(out)
+    fill_ok = (p2.fillRule() == Qt.OddEvenFill and p2.elementCount() >= 8)
+    # 差集结果轮廓（含挖孔）：孔内点不在轮廓里、实体点在轮廓里
+    outline = shape_outline_path(out)
+    hole_inside = not outline.contains(QPointF(100, 100))
+    body_inside = outline.contains(QPointF(60, 60))
+    # 锚点命中与拖动
+    cv._selected = out
+    vpos = out.points[0]
+    hitv = cv._poly_hit_vertex(vpos)
+    cv._poly_vertex = (out, 0)
+    cv._mode = "poly_vertex"
+    cv.mouseMoveEvent(QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(cv._to_screen(QPoint(vpos.x() + 5, vpos.y() + 7))),
+        Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    dragged = out.points[0] == QPoint(vpos.x() + 5, vpos.y() + 7)
+    cv._mode = "idle"
+    cv._poly_vertex = None
+    # 边命中（双击边转曲线）落在第一条边中点
+    e0a = out.points[0]
+    e0b = out.points[poly_next_vertex(out, 0)]
+    emid = QPoint((e0a.x() + e0b.x()) // 2, (e0a.y() + e0b.y()) // 2)
+    hite = cv._poly_hit_edge(emid)
+    w12 = (rings_ok and bounds_ok and wrap_ok and fill_ok
+           and hole_inside and body_inside and hitv is not None
+           and dragged and hite is not None)
+    record("W12 布尔结果拆多环锚点可编辑", w12,
+           f"rings={out.rings} 环界={bounds_ok} 回绕={wrap_ok} "
+           f"奇偶填充={fill_ok} 孔判定={hole_inside and body_inside} "
+           f"锚点命中={hitv is not None} 拖动={dragged} 边命中={hite is not None}")
+
+    # W13 布尔二次运算：可编辑结果仍能再参与并 / 差
+    cv = mk_canvas()
+    a, b = rects(cv)
+    cv._multi = [a, b]
+    cv.boolean_op("intersect")          # 结果 = (120,120,50,50)
+    out = cv.shapes[0]
+    c = Shape(kind="rect", rect=QRect(150, 150, 40, 40))   # 部分重叠
+    cv.shapes.append(c)
+    cv._multi = [out, c]
+    ok2 = cv.boolean_op("union")        # 并集外接框 = (120,120,70,70)
+    again = cv.shapes[-1]
+    bb2 = shape_outline_path(again).boundingRect()
+    w13 = (ok2 and len(cv.shapes) == 1 and again.rings
+           and abs(bb2.x() - 120) < 1 and abs(bb2.y() - 120) < 1
+           and abs(bb2.width() - 70) < 1 and abs(bb2.height() - 70) < 1)
+    record("W13 布尔结果可再次参与布尔运算", w13,
+           f"ok={ok2} rings={again.rings} bb={bb2}")
 
 
 if __name__ == "__main__":

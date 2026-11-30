@@ -865,30 +865,73 @@ class Shape:
     smooth_flags: list[bool] = field(default_factory=list)   # 每点：平滑 / 尖角
     curved_edges: dict[int, tuple[QPointF, QPointF]] = field(
         default_factory=dict)                 # 边序号 -> (控制点1, 控制点2)
-    # 布尔运算结果：保留完整路径（含曲线与孔洞），angle 已烘焙为 0。
+    # 布尔运算结果：按子路径拆成多个顶点环（外环 + 挖孔环），
+    # 顶点 / 边仍可像普通多边形一样编辑；rings 为空表示单环。
+    rings: list[int] = field(default_factory=list)
+    # 兼容旧路径表示：非 None 时优先按整条 path 绘制（不再由布尔运算产生）。
     path: QPainterPath | None = None
 
 
+def poly_ring_bounds(s: Shape) -> list[tuple[int, int]]:
+    """返回 [(环起点偏移, 环点数), ...]；rings 为空时把全部点视作单环。"""
+    sizes = list(getattr(s, "rings", ()) or ())
+    if not sizes:
+        if not s.points:
+            return []
+        sizes = [len(s.points)]
+    out: list[tuple[int, int]] = []
+    off = 0
+    for n in sizes:
+        out.append((off, int(n)))
+        off += int(n)
+    return out
+
+
+def poly_next_vertex(s: Shape, i: int) -> int:
+    """顶点 i 在其所在环内的下一个顶点下标（多环感知，环内首尾相连）。"""
+    for start, n in poly_ring_bounds(s):
+        if start <= i < start + n:
+            return start + (i - start + 1) % n
+    return (i + 1) % len(s.points) if s.points else i
+
+
+def poly_prev_vertex(s: Shape, i: int) -> int:
+    """顶点 i 在其所在环内的上一个顶点下标（多环感知）。"""
+    for start, n in poly_ring_bounds(s):
+        if start <= i < start + n:
+            return start + (i - start - 1) % n
+    return (i - 1) % len(s.points) if s.points else i
+
+
 def polygon_path(s: Shape) -> QPainterPath:
-    """VA54：按顶点 / 曲线控制点构造多边形 QPainterPath（逻辑坐标）。"""
+    """VA54：按顶点 / 曲线控制点构造多边形 QPainterPath（逻辑坐标）。
+
+    多环（布尔运算结果：外环 + 挖孔环）时按 OddEven 填充规则逐环构造，
+    挖孔环会在填充时形成孔洞；描边仍沿每个环的边界走一圈。
+    """
     pts = list(getattr(s, "points", ()) or ())
     path = QPainterPath()
     if len(pts) < 2:
         return path
     closed = bool(getattr(s, "closed", True))
-    path.moveTo(QPointF(pts[0]))
+    rings = poly_ring_bounds(s)
     edges = getattr(s, "curved_edges", {}) or {}
-    count = len(pts) if closed else len(pts) - 1
-    for i in range(count):
-        j = (i + 1) % len(pts)
-        ctrl = edges.get(i)
-        end = QPointF(pts[j])
-        if ctrl and len(ctrl) == 2:
-            path.cubicTo(QPointF(ctrl[0]), QPointF(ctrl[1]), end)
-        else:
-            path.lineTo(end)
-    if closed:
-        path.closeSubpath()
+    for start, n in rings:
+        if n < 2:
+            continue
+        path.moveTo(QPointF(pts[start]))
+        count = n if closed else n - 1
+        for j in range(start, start + count):
+            ctrl = edges.get(j)
+            end = QPointF(pts[poly_next_vertex(s, j)])
+            if ctrl and len(ctrl) == 2:
+                path.cubicTo(QPointF(ctrl[0]), QPointF(ctrl[1]), end)
+            else:
+                path.lineTo(end)
+        if closed:
+            path.closeSubpath()
+    if len(rings) > 1:
+        path.setFillRule(Qt.OddEvenFill)
     return path
 
 
@@ -4667,6 +4710,10 @@ class Overlay(QWidget):
                     self._draft.start = start
                     self._draft.end = start
                 else:
+                    # 矩形 / 椭圆 / 马赛克：start/end 充当绘制锚点，
+                    # 保证从任一角落起笔都能正确拖出形状
+                    self._draft.start = start
+                    self._draft.end = start
                     self._draft.rect = QRect(start, start)
                 self._mode = "drawing"
                 # v36：真正开始绘制才显示“+”，松开鼠标后回到箭头
@@ -4835,7 +4882,9 @@ class Overlay(QWidget):
             elif d.kind in ("arrow", "line"):
                 d.end = pos
             else:
-                d.rect = QRect(d.rect.topLeft(), pos).normalized() if d.rect else QRect(pos, pos)
+                # 锚定按下的起点（而非运行中的左上角），四个角都能作为起笔点
+                d.rect = (QRect(d.start, pos).normalized()
+                          if d.start else QRect(pos, pos))
             self._repaint()
             return
 
