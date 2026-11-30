@@ -200,6 +200,10 @@ class Canvas(QWidget):
         self._matte_size = 26
         self._matte_smooth = 3
         self._matte_active = False      # 已完成一键抠图，笔刷修正可用
+        # VA54.1：PS 式抠图选区——先框选范围（可拖四角/整体调整），再执行
+        self._matte_sel: QRect | None = None     # 图像坐标选区
+        self._matte_drag = None         # 拖动状态（见 mousePressEvent）
+        self._matte_source: QImage | None = None  # 首次抠图前的原图，供调整选区重抠
 
         # 视图变换：把物理图像坐标映射到画布像素
         self.view_scale = 1.0
@@ -434,6 +438,9 @@ class Canvas(QWidget):
             self.style_panel.show()
             self.style_panel.raise_()
             self.update()
+        elif key != "matte":
+            # VA54.1：离开抠图工具时清掉 PS 式选区与抠图底图
+            self._matte_clear_sel()
 
     def _style_panel_allowed(self) -> bool:
         """马赛克不需要样式面板：马赛克工具激活或选中马赛克标注时都不显示。"""
@@ -1296,6 +1303,36 @@ class Canvas(QWidget):
             255 if self._matte_brush == "keep" else 0)
         self.update()
 
+    # ------------------------------------------ VA54.1 抠图选区（PS 式）
+    def _matte_hit_handle(self, pos: QPoint) -> str:
+        """命中抠图选区四角柄：返回 nw/ne/sw/se 或 ""。"""
+        if self._matte_sel is None or self._matte_sel.isNull():
+            return ""
+        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
+        sel = self._matte_sel
+        cands = {
+            "nw": sel.topLeft(), "ne": sel.topRight(),
+            "sw": sel.bottomLeft(), "se": sel.bottomRight(),
+        }
+        for name, pt in cands.items():
+            if self._dist_to_seg(pos, pt, pt) <= r:
+                return name
+        return ""
+
+    def _matte_clear_sel(self) -> None:
+        self._matte_sel = None
+        self._matte_source = None
+
+    def _matte_rect_arg(self):
+        """选区 → GrabCut 初始化矩形；无效 / 未框选返回 None（全图）。"""
+        if self._matte_sel is None:
+            return None
+        sel = self._matte_sel.normalized().intersected(
+            QRect(0, 0, self.base.width(), self.base.height()))
+        if sel.isEmpty() or sel.width() < 8 or sel.height() < 8:
+            return None
+        return (sel.x(), sel.y(), sel.width(), sel.height())
+
     # ------------------------------------------------------------ 鼠标
     def mouseDoubleClickEvent(self, ev) -> None:
         if self._ocr_active():
@@ -1434,10 +1471,30 @@ class Canvas(QWidget):
                 self._selected = None
                 self._on_select_changed()
             return
-        # VA54：抠图笔刷
+        # VA54：抠图工具——已完成抠图后是笔刷修正；否则先框选抠图范围
         if self._tool == "matte":
-            self._matte_active = True
-            self._matte_paint(pos)
+            if self._matte_active:
+                self._matte_active = True
+                self._matte_paint(pos)
+                return
+            # 选区调整优先：命中四角柄 → 缩放；点在选区内 → 整体移动
+            h = self._matte_hit_handle(pos)
+            if h:
+                self._mode = "matte_sel_resize"
+                self._matte_drag = (h, QRect(self._matte_sel))
+                self.setCursor(shape_corner_cursor(h))
+                return
+            if self._matte_sel is not None and self._matte_sel.contains(pos):
+                self._mode = "matte_sel_move"
+                self._matte_drag = (QPoint(pos), QRect(self._matte_sel))
+                self.setCursor(Qt.SizeAllCursor)
+                return
+            # 空白处按下：重新框选
+            self._mode = "matte_sel_new"
+            self._matte_drag = QPoint(pos)
+            self._matte_sel = QRect(pos, pos)
+            self.setCursor(Qt.CrossCursor)
+            self.update()
             return
 
         # 绘图工具：新建标注
@@ -1497,6 +1554,32 @@ class Canvas(QWidget):
             else:
                 c1 = QPointF(pos)
             s.curved_edges[edge_index] = (c0, c1)
+            self._repaint()
+            return
+        # VA54.1：拖动抠图选区（新建 / 移动 / 四角缩放）
+        if (self._tool == "matte" and self._matte_drag is not None
+                and self._mode in ("matte_sel_new", "matte_sel_move",
+                                   "matte_sel_resize")):
+            r = QRect(0, 0, self.base.width(), self.base.height())
+            pt = QPoint(
+                max(r.left(), min(pos.x(), r.right())),
+                max(r.top(), min(pos.y(), r.bottom())),
+            )
+            if self._mode == "matte_sel_new":
+                self._matte_sel = QRect(self._matte_drag, pt).normalized()
+            elif self._mode == "matte_sel_move":
+                origin, base = self._matte_drag
+                d = pt - origin
+                moved = QRect(base).translated(d)
+                # 允许拖出边界，但松手/钳制时选区不丢：平移量收进图像范围
+                dx = (0 if (moved.left() >= 0 and moved.right() < r.right())
+                      else (max(0 - moved.left(), r.right() - moved.right())))
+                dy = (0 if (moved.top() >= 0 and moved.bottom() < r.bottom())
+                      else (max(0 - moved.top(), r.bottom() - moved.bottom())))
+                self._matte_sel = moved.translated(dx, dy)
+            else:
+                corner, base = self._matte_drag
+                self._matte_sel = shape_resize_rect(base, corner, pt)
             self._repaint()
             return
         # VA54：抠图笔刷拖动
@@ -1635,6 +1718,20 @@ class Canvas(QWidget):
             self._poly_vertex = None
             self._poly_handle = None
             self._place_style_panel()
+            self.update()
+            return
+
+        # VA54.1：抠图选区拖动收尾
+        if self._mode in ("matte_sel_new", "matte_sel_move",
+                          "matte_sel_resize"):
+            # 拖得太小视为放弃本次框选（保留旧选区）
+            if (self._mode == "matte_sel_new" and self._matte_sel is not None
+                    and (self._matte_sel.width() < 8
+                         or self._matte_sel.height() < 8)):
+                self._matte_sel = None
+            self._mode = "idle"
+            self._matte_drag = None
+            self.setCursor(Qt.ArrowCursor)
             self.update()
             return
 
@@ -1895,6 +1992,34 @@ class Canvas(QWidget):
             if cur is not None:
                 p.drawLine(self._to_screen(pts[-1]), self._to_screen(cur))
             p.restore()
+
+        # VA54.1：抠图选区（PS 式）——选区外压暗 + 虚线框 + 四角柄
+        if (self._tool == "matte" and self._matte_sel is not None
+                and not self._matte_sel.isNull()):
+            sel = self._matte_sel.normalized()
+            s0 = self._to_screen(sel.topLeft())
+            s1 = self._to_screen(sel.bottomRight())
+            sr = QRect(QPoint(min(s0.x(), s1.x()), min(s0.y(), s1.y())),
+                       QPoint(max(s0.x(), s1.x()), max(s0.y(), s1.y())))
+            p.save()
+            # 选区外半透明压暗（PS 风格的快速蒙版暗示）
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(15, 23, 42, 110)))
+            cw, ch = self.width(), self.height()
+            p.drawRect(QRect(0, 0, cw, sr.top()))
+            p.drawRect(QRect(0, sr.bottom() + 1, cw, ch - sr.bottom() - 1))
+            p.drawRect(QRect(0, sr.top(), max(0, sr.left()), sr.height()))
+            p.drawRect(QRect(sr.right() + 1, sr.top(),
+                             max(0, cw - sr.right() - 1), sr.height()))
+            p.restore()
+            p.save()
+            pen = QPen(QColor("#f97316"), 1.5, Qt.DashLine)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(sr)
+            p.restore()
+            paint_shape_corner_handles(p, [
+                sr.topLeft(), sr.topRight(), sr.bottomLeft(), sr.bottomRight()])
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         self._fit()
@@ -2214,12 +2339,20 @@ class Canvas(QWidget):
         return True
 
     def auto_matte(self) -> bool:
-        """一键本机抠图：GrabCut 分离主体，走授权闸门。"""
+        """一键本机抠图：GrabCut 分离主体，走授权闸门。
+
+        VA54.1：已框选抠图范围时按选区初始化 GrabCut（PS 式流程），
+        未框选时退回全图自动识别；重复执行时以首次抠图前的原图为底，
+        便于调整选区后重新抠图。
+        """
         if not require_pro(self):
             return False
         import matting
+        if self._matte_source is None:
+            self._matte_source = self.base.copy()
         self._push_image_snapshot()
-        self.base = matting.auto_matting(self.base)
+        self.base = matting.auto_matting(
+            self._matte_source, rect=self._matte_rect_arg())
         self._matte_active = True
         self._fit()
         self.update()
@@ -2240,10 +2373,11 @@ class Canvas(QWidget):
         return True
 
     def finish_matte(self) -> bool:
-        """完成抠图：退出笔刷修正态。"""
+        """完成抠图：退出笔刷修正态，清掉选区与抠图底图。"""
         if not self._matte_active:
             return False
         self._matte_active = False
+        self._matte_clear_sel()
         self._selected = None
         self._on_select_changed()
         self.update()

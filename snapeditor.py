@@ -1838,9 +1838,14 @@ class StylePanel(QWidget):
 
         # --- 智能抠图 ---
         self._matte_section = _section("智能抠图", pro=True)
-        self._matte_step1 = QLabel(t("第一步 · 自动识别主体"))
+        self._matte_step1 = QLabel(t("第一步 · 框选抠图范围"))
         root.addWidget(self._matte_step1)
-        self._matte_auto_btn = _button("一键自动抠图", "matte_auto", True, "primary")
+        self._matte_hint = QLabel(
+            t("在图上拖动框出主体，拖动四角或选区内可调整范围；"
+              "不框选则对全图自动识别。"))
+        self._matte_hint.setWordWrap(True)
+        root.addWidget(self._matte_hint)
+        self._matte_auto_btn = _button("按选区抠图", "matte_auto", True, "primary")
         self._matte_step2 = QLabel(t("第二步 · 手动修正"))
         root.addWidget(self._matte_step2)
         self._matte_keep_btn = _button("保留", "matte_brush", "keep", "active")
@@ -1902,7 +1907,8 @@ class StylePanel(QWidget):
             self._clip_apply_btn, self._clip_undo_btn, self._clip_tip,
         ] + list(self._clip_shape_btns.values())
         self._matte_only = [
-            self._matte_section, self._matte_step1, self._matte_auto_btn,
+            self._matte_section, self._matte_step1, self._matte_hint,
+            self._matte_auto_btn,
             self._matte_step2, self._matte_keep_btn, self._matte_erase_btn,
             self._matte_size_label, self._matte_size_slider,
             self._matte_opt_label, self._matte_refine_btn, self._matte_dewhite_btn,
@@ -2029,8 +2035,11 @@ class StylePanel(QWidget):
         self._clip_undo_btn.setText(t("撤销裁剪"))
         self._clip_tip.setText(t("透明区保存为 PNG 时保留；另存 JPG 会自动填白。"))
         self._matte_section.setText(t("智能抠图") + "  ·  " + t("高级"))
-        self._matte_step1.setText(t("第一步 · 自动识别主体"))
-        self._matte_auto_btn.setText(t("一键自动抠图"))
+        self._matte_step1.setText(t("第一步 · 框选抠图范围"))
+        self._matte_hint.setText(
+            t("在图上拖动框出主体，拖动四角或选区内可调整范围；"
+              "不框选则对全图自动识别。"))
+        self._matte_auto_btn.setText(t("按选区抠图"))
         self._matte_step2.setText(t("第二步 · 手动修正"))
         self._matte_keep_btn.setText(t("保留"))
         self._matte_erase_btn.setText(t("擦除"))

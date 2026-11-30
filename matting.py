@@ -44,15 +44,37 @@ def bgra_to_qimage(arr: np.ndarray) -> QImage:
 
 
 def auto_matting(img: QImage, margin: float = 0.10,
-                 iters: int = 5) -> QImage:
-    """本机一键抠图：中心矩形初始化 GrabCut，只改 alpha，保留原始 RGB。"""
+                 iters: int = 5, rect=None) -> QImage:
+    """本机一键抠图：GrabCut 分离主体，只改 alpha，保留原始 RGB。
+
+    VA54.1：rect=(x, y, w, h) 时用用户框选的范围初始化 GrabCut
+    （PS 式「先标范围再抠」）；rect 为 None 时退回旧的全图中心矩形。
+    """
     arr = qimage_to_bgra(img)
     h, w = arr.shape[:2]
     if h < 8 or w < 8:
         return bgra_to_qimage(arr)
     bgr = np.ascontiguousarray(arr[:, :, :3])
-    m = int(round(min(h, w) * max(0.02, min(0.3, margin))))
-    rect = (m, m, max(2, w - 2 * m), max(2, h - 2 * m))
+    if rect is not None:
+        try:
+            x, y, rw, rh = (int(rect[0]), int(rect[1]),
+                            int(rect[2]), int(rect[3]))
+        except (TypeError, ValueError, IndexError):
+            rect = None
+        else:
+            x = max(0, min(x, w - 2))
+            y = max(0, min(y, h - 2))
+            rw = max(2, min(rw, w - x))
+            rh = max(2, min(rh, h - y))
+            # GrabCut 要求初始化矩形严格位于图像内：占满整图时各收 1px
+            if x == 0 and rw >= w:
+                x, rw = 1, w - 2
+            if y == 0 and rh >= h:
+                y, rh = 1, h - 2
+            rect = (x, y, rw, rh)
+    if rect is None:
+        m = int(round(min(h, w) * max(0.02, min(0.3, margin))))
+        rect = (m, m, max(2, w - 2 * m), max(2, h - 2 * m))
     gc_mask = np.zeros((h, w), dtype=np.uint8)
     bgd = np.zeros((1, 65), dtype=np.float64)
     fgd = np.zeros((1, 65), dtype=np.float64)
