@@ -646,6 +646,33 @@ def _draw_icon(name: str, p: QPainter) -> None:
     elif name == "text":
         p.drawLine(S / 2, 4, S / 2, S - 4)
         p.drawLine(5, 4, S - 5, 4)
+    # ---- VA54 布尔运算图标按钮组 ----
+    elif name in ("bool_group", "bool_union", "bool_subtract",
+                  "bool_intersect", "bool_xor"):
+        # 两个左右交叠的圆：bool_group 只画轮廓（开关），其余按运算结果填充
+        c1 = QRectF(3.5, 8.5, 12.5, 12.5)
+        c2 = QRectF(10.0, 8.5, 12.5, 12.5)
+        p1 = QPainterPath()
+        p1.addEllipse(c1)
+        p2 = QPainterPath()
+        p2.addEllipse(c2)
+        fill = {
+            "bool_union": p1.united(p2),
+            "bool_subtract": p1.subtracted(p2),
+            "bool_intersect": p1.intersected(p2),
+            "bool_xor": p1.subtracted(p2).united(p2.subtracted(p1)),
+        }.get(name)
+        if fill is not None:
+            p.save()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(_ICON_INK.red(), _ICON_INK.green(),
+                                     _ICON_INK.blue(), 150)))
+            p.drawPath(fill)
+            p.restore()
+            p.setBrush(Qt.NoBrush)
+            p.setPen(_icon_pen(1.8))
+        p.drawEllipse(c1)
+        p.drawEllipse(c2)
     # ---- 动作 ----
     elif name == "撤销":
         # 折返路径：左下起笔 → 往右 → 往上 → 往左 → 终点加箭头。
@@ -1734,13 +1761,45 @@ class StylePanel(QWidget):
         self._bool_hint = QLabel(t("按住 Ctrl 或 Shift 点击另一个封闭图形，可多选"))
         self._bool_hint.setWordWrap(True)
         root.addWidget(self._bool_hint)
-        self._bool_status = QLabel("")
-        root.addWidget(self._bool_status)
+        # 图标开关按钮：点击展开 / 收起一行图标运算按钮，面板不再被拉长
+        self._bool_expanded = False
+        self._bool_toggle_btn = QPushButton()
+        self._bool_toggle_btn.setObjectName("v54IconBtn")
+        self._bool_toggle_btn.setIcon(toolbar_icon("bool_group"))
+        self._bool_toggle_btn.setCheckable(True)
+        self._bool_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self._bool_toggle_btn.setFocusPolicy(Qt.NoFocus)
+        self._bool_toggle_btn.setFixedSize(30, 30)
+        self._bool_toggle_btn.setIconSize(QSize(22, 22))
+        self._bool_toggle_btn.setToolTip(t("布尔运算"))
+        self._bool_toggle_btn.clicked.connect(self._toggle_bool_row)
+        root.addWidget(self._bool_toggle_btn)
+        # 展开后的图标按钮行（并 / 差 / 交 / 异或，纯图标 + 悬停提示）
+        self._bool_row = QWidget()
+        bool_lay = QHBoxLayout(self._bool_row)
+        bool_lay.setContentsMargins(0, 0, 0, 0)
+        bool_lay.setSpacing(5)
+
+        def _bool_icon_btn(name: str, key: str) -> QPushButton:
+            b = QPushButton()
+            b.setObjectName("v54IconBtn")
+            b.setIcon(toolbar_icon(f"bool_{key}"))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setFixedSize(30, 30)
+            b.setIconSize(QSize(22, 22))
+            b.setToolTip(t(name))
+            b.clicked.connect(lambda _=False, v=key: self._emit("bool_op", v))
+            bool_lay.addWidget(b)
+            return b
+
         self._bool_btns = {
-            k: _button(name, "bool_op", k, "active")
+            k: _bool_icon_btn(name, k)
             for k, name in (("union", "并集"), ("subtract", "差集"),
                             ("intersect", "交集"), ("xor", "异或"))
         }
+        self._bool_row.setVisible(False)
+        root.addWidget(self._bool_row)
 
         # --- 形状裁剪 ---
         self._clip_section = _section("形状裁剪", pro=True)
@@ -1847,9 +1906,10 @@ class StylePanel(QWidget):
             self._matte_smooth_label, self._matte_smooth_slider,
             self._matte_privacy, self._matte_done_btn,
         ]
-        self._bool_only = ([
-            self._bool_section, self._bool_hint, self._bool_status,
-        ] + list(self._bool_btns.values()))
+        self._bool_only = [
+            self._bool_section, self._bool_hint, self._bool_toggle_btn,
+            self._bool_row,
+        ]
         # 初始隐藏填充/背景色块（勾选「启用」后才显示）
         for b in self._fill_btns + self._bg_btns:
             b.setVisible(False)
@@ -1874,6 +1934,12 @@ class StylePanel(QWidget):
             QPushButton[role="active"] { background:#fff4e8; color:#f97316;
                 border:1px solid #f4c99a; }
             QRadioButton { color:#6b6660; font-size:11px; spacing:6px; }
+            QPushButton#v54IconBtn { padding:1px; border-radius:8px;
+                background:#ffffff; border:1px solid #e9e4dc; }
+            QPushButton#v54IconBtn:hover { background:#fbf8f3;
+                border-color:#f4c99a; }
+            QPushButton#v54IconBtn:checked { background:#fff4e8;
+                border-color:#f4c99a; }
             QLabel#v54Section { color:#1c1c1e; font-size:12px; font-weight:800;
                 letter-spacing:0; padding-top:8px; }
             QCheckBox { color:#6b6660; font-size:11.5px; spacing:7px; }
@@ -1979,11 +2045,17 @@ class StylePanel(QWidget):
         self._delete_btn.setText(t("删除标注"))
         self._bool_section.setText(t("布尔运算"))
         self._bool_hint.setText(t("按住 Ctrl 或 Shift 点击另一个封闭图形，可多选"))
+        self._bool_toggle_btn.setToolTip(t("布尔运算"))
         for k, name in (("union", "并集"), ("subtract", "差集"),
                         ("intersect", "交集"), ("xor", "异或")):
-            self._bool_btns[k].setText(t(name))
+            self._bool_btns[k].setToolTip(t(name))
 
     # ---------------------------------------------------------- 工具方法
+    def _toggle_bool_row(self, checked: bool) -> None:
+        """展开 / 收起布尔运算图标按钮行。"""
+        self._bool_expanded = bool(checked)
+        self._bool_row.setVisible(self._bool_expanded)
+
     def _emit(self, key: str, value) -> None:
         self.style_changed.emit({key: value})
 
@@ -2182,13 +2254,10 @@ class StylePanel(QWidget):
                           and not (show_clip or show_matte))
         self._bool_section.setVisible(show_bool_hint)
         self._bool_hint.setVisible(show_bool_hint)
-        for w in self._bool_only:
-            if w in (self._bool_section, self._bool_hint):
-                continue
-            w.setVisible(show_bool)
-        if show_bool:
-            self._bool_status.setText(
-                t("已选 {n} 个封闭图形", n=len(multi or ())))
+        # 图标开关常驻（≥2 个选区时），运算按钮行只在展开时出现
+        self._bool_toggle_btn.setVisible(show_bool)
+        self._bool_toggle_btn.setChecked(self._bool_expanded and show_bool)
+        self._bool_row.setVisible(show_bool and self._bool_expanded)
         if show_clip or show_matte:
             for w in ([self._line_label, self._custom_btn,
                        self._transparent_btn] + self._color_btns):

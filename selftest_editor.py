@@ -8703,6 +8703,7 @@ def test_w_delete_boolean() -> None:
     from snapeditor import Shape, StylePanel, shape_outline_path
     from snap_editor import Canvas
     from i18n_data import _ROWS
+    from i18n import t
 
     app = QApplication.instance() or QApplication([])
 
@@ -8752,20 +8753,30 @@ def test_w_delete_boolean() -> None:
     cv.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
     record("W3 Delete / Backspace 删除标注", d1 and not cv.shapes)
 
-    # W4 面板按需显隐
+    # W4 面板按需显隐（布尔改为图标开关按钮组）
     sp = StylePanel()
     sp.set_state(a, {}, tool="select", multi=[])
     del_vis = not sp._delete_btn.isHidden()
     hint_vis = not sp._bool_section.isHidden() and not sp._bool_hint.isHidden()
-    ops_hid = all(w.isHidden() for w in sp._bool_only
-                  if w not in (sp._bool_section, sp._bool_hint))
+    toggle_hid = sp._bool_toggle_btn.isHidden() and sp._bool_row.isHidden()
     sp.set_state(None, {}, tool="select", multi=[a, b])
-    bool_vis = all(not w.isHidden() for w in sp._bool_only)
-    w4 = (del_vis and hint_vis and ops_hid and bool_vis
-          and "2" in sp._bool_status.text())
-    record("W4 删除按钮与布尔面板按需显隐", w4,
-           f"删除按钮={del_vis} 单选提示={hint_vis} 运算按钮隐藏={ops_hid} "
-           f"多选显示={bool_vis}")
+    toggle_vis = not sp._bool_toggle_btn.isHidden()
+    row_hid_before = sp._bool_row.isHidden()
+    sp._bool_toggle_btn.click()
+    row_vis_open = (not sp._bool_row.isHidden()
+                    and sp._bool_toggle_btn.isChecked()
+                    and all(not w.isHidden() for w in sp._bool_btns.values()))
+    tips = all(sp._bool_btns[k].toolTip() == t(n) for k, n in
+               (("union", "并集"), ("subtract", "差集"),
+                ("intersect", "交集"), ("xor", "异或")))
+    sp._bool_toggle_btn.click()
+    row_hid_again = sp._bool_row.isHidden()
+    w4 = (del_vis and hint_vis and toggle_hid and toggle_vis
+          and row_hid_before and row_vis_open and row_hid_again and tips)
+    record("W4 删除按钮与布尔图标组按需显隐/展开", w4,
+           f"删除按钮={del_vis} 单选提示={hint_vis} 未选隐藏={toggle_hid} "
+           f"多选开关={toggle_vis} 展开={row_vis_open} 收起={row_hid_again} "
+           f"提示={tips}")
 
     # W5 四种运算结果范围 + 撤销恢复两个图形与选集
     cases = (
