@@ -185,6 +185,9 @@ class Canvas(QWidget):
         # VA54：裁剪 / 抠图参数与状态
         self._clip_keep = True
         self._clip_feather = 0
+        # 从裁剪面板的「矩形/椭圆/多边形」引导按钮进入绘制时为 True；
+        # 画完封闭区域后自动回到裁剪工具，保证「应用裁剪」按钮不消失。
+        self._clip_pending = False
         self._matte_brush = "keep"      # keep | erase
         self._matte_size = 26
         self._matte_smooth = 3
@@ -384,6 +387,9 @@ class Canvas(QWidget):
     # ------------------------------------------------------------ 工具 / 样式
     def _set_tool(self, key: str) -> None:
         self._tool = key
+        # VA54：切到非封闭绘制工具时退出「裁剪引导」流程
+        if key not in ("rect", "ellipse", "polygon", "clip"):
+            self._clip_pending = False
         # VA54：切换工具时放弃未闭合的多边形草稿
         if self._mode == "polydrawing":
             self._draft = None
@@ -392,8 +398,17 @@ class Canvas(QWidget):
         if key == "mosaic":
             self.style_panel.hide()
         elif key in ("polygon", "clip", "matte"):
-            # 三个新工具都有专属面板；裁剪 / 抠图用底图，先取消标注选中
-            if key in ("clip", "matte"):
+            # 三个新工具都有专属面板。
+            # VA54 修复：进入裁剪工具时必须保留已选中的封闭区域——画完矩形
+            # 后直接点 Dock 的裁剪图标是正常操作路径，旧代码在这里把
+            # _selected 清掉，导致「应用裁剪」因拿不到选区而静默失败。
+            if key == "clip":
+                self._clip_pending = False
+                sel = getattr(self, "_selected", None)
+                if sel is None or sel.kind not in CLOSED_TOOLS:
+                    self._selected = None
+            elif key == "matte":
+                self._clip_pending = False
                 self._selected = None
             self._refresh_style_panel()
             self._place_style_panel()
@@ -461,6 +476,7 @@ class Canvas(QWidget):
             if key == "clip_tool":
                 self._set_tool(str(value))
                 self.toolbar._on_tool(str(value))
+                self._clip_pending = str(value) in CLOSED_TOOLS
                 continue
             if key == "clip_keep":
                 self._clip_keep = bool(value)
@@ -1066,6 +1082,12 @@ class Canvas(QWidget):
             self._op_stack.append("shape")
             self._selected = d
         self._on_select_changed()
+        # VA54 修复：裁剪面板引导画出的多边形闭合后回到裁剪工具
+        if self._clip_pending and self._selected is not None and (
+                self._selected.kind == "polygon"):
+            self._clip_pending = False
+            self._set_tool("clip")
+            self.toolbar._on_tool("clip")
         self.update()
 
     def _poly_click(self, pos: QPoint) -> None:
@@ -1444,6 +1466,12 @@ class Canvas(QWidget):
             # 再次点该工具 / 点别的工具 / 右键才切回「选择」态。
             if self._selected is not None:
                 self._on_select_changed()
+            # VA54 修复：从裁剪面板引导画出的封闭区域，画完自动回到裁剪
+            # 工具，否则「应用裁剪」按钮会随工具留在矩形态而消失。
+            if self._clip_pending and keep and d.kind in CLOSED_TOOLS:
+                self._clip_pending = False
+                self._set_tool("clip")
+                self.toolbar._on_tool("clip")
             self.update()
             return
 
@@ -1933,7 +1961,12 @@ class Canvas(QWidget):
         h = mask.height()
         stride = mask.bytesPerLine()
         arr = np.frombuffer(mask.bits(), dtype=np.uint8).reshape(h, stride)[:, :self.base.width()]
+        # 裁剪区域只是辅助图形：烘焙进 alpha 后必须移除，否则 draw_shape
+        # 会把它（含填充色）重新画到 compose() 上，透明区被盖住，看起来
+        # 就像「裁剪没生效」。
         self._push_image_snapshot()
+        if s in self.shapes:
+            self.shapes.remove(s)
         self.base = matting.apply_alpha_mask(
             self.base, np.ascontiguousarray(arr),
             self._clip_feather, self._clip_keep)

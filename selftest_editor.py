@@ -8625,6 +8625,75 @@ def test_v54_shape_clip_matting() -> None:
             pass
     record("V14 导出 JPG 填白、PNG 保留透明", v14)
 
+    # V15 真实界面路径：画区域 → 点裁剪工具 → 点「应用裁剪」必须一次生效。
+    # 回归点：旧实现切工具时清空 _selected，首次点击静默无效；从面板引导
+    # 画完区域后工具仍停在矩形态，「应用裁剪」按钮消失。
+    def _drag_clip_area(cv, p1, p2):
+        q1 = cv._to_screen(p1)
+        q2 = cv._to_screen(p2)
+
+        def me(kind, q):
+            return QMouseEvent(kind, QPointF(q.x(), q.y()), Qt.LeftButton,
+                               Qt.LeftButton, Qt.NoModifier)
+
+        cv.mousePressEvent(me(QEvent.MouseButtonPress, q1))
+        cv.mouseMoveEvent(me(QEvent.MouseMove, q2))
+        cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, q2))
+
+    def _clip_canvas():
+        cv = Canvas(QImage(200, 200, QImage.Format_RGB32), [])
+        cv.base.fill(0xffffffff)
+        cv.resize(800, 600)
+        cv.show()
+        app.processEvents()
+        return cv
+
+    flows: list[tuple[str, bool]] = []
+
+    # A：先画矩形，再点 Dock 裁剪图标
+    ca = _clip_canvas()
+    ca.toolbar._on_tool("rect")
+    _drag_clip_area(ca, QPoint(40, 40), QPoint(160, 160))
+    kept = ca._selected is not None and ca._selected.kind == "rect"
+    ca.toolbar._on_tool("clip")
+    kept = kept and ca._selected is not None and ca._selected.kind == "rect"
+    ca.style_panel._clip_apply_btn.click()
+    app.processEvents()
+    flows.append(("先画后选", kept and alpha_at(ca.base, 100, 100) > 200
+                  and alpha_at(ca.base, 10, 10) < 10 and not ca.shapes))
+
+    # B：点裁剪工具 → 面板「矩形」引导 → 画完按钮须仍在
+    cb = _clip_canvas()
+    cb.toolbar._on_tool("clip")
+    cb._apply_style({"clip_tool": "rect"})
+    _drag_clip_area(cb, QPoint(40, 40), QPoint(160, 160))
+    btn_b = cb._tool == "clip" and cb.style_panel._clip_apply_btn.isVisible()
+    cb.style_panel._clip_apply_btn.click()
+    app.processEvents()
+    flows.append(("引导矩形", btn_b and alpha_at(cb.base, 100, 100) > 200
+                  and alpha_at(cb.base, 10, 10) < 10 and not cb.shapes))
+
+    # C：面板「多边形」引导 → 逐点闭合 → 应用
+    cc = _clip_canvas()
+    cc.toolbar._on_tool("clip")
+    cc._apply_style({"clip_tool": "polygon"})
+    for pt in ((40, 40), (160, 40), (160, 160), (40, 160)):
+        cc._poly_click(QPoint(*pt))
+    cc._commit_polygon()
+    btn_c = cc._tool == "clip" and cc.style_panel._clip_apply_btn.isVisible()
+    cc.style_panel._clip_apply_btn.click()
+    app.processEvents()
+    flows.append(("引导多边形", btn_c and alpha_at(cc.base, 100, 100) > 200
+                  and alpha_at(cc.base, 10, 10) < 10 and not cc.shapes))
+
+    # D：撤销后底图与辅助形状一起恢复
+    cb.undo_clip()
+    app.processEvents()
+    undo_ok = alpha_at(cb.base, 10, 10) > 200 and len(cb.shapes) == 1
+    record("V15 真实界面一次点击裁剪生效、辅助形状不残留且可撤销",
+           all(ok for _name, ok in flows) and undo_ok,
+           f"{flows} 撤销={undo_ok}")
+
 
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
