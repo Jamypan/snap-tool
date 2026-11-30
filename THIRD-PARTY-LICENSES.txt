@@ -21,6 +21,8 @@ longer shows these technical details.
   PP-OCR 模型（随 RapidOCR 附带）     Apache-2.0
   OpenCV (opencv-python) 5.0         Apache-2.0
   ONNX Runtime 1.31                  MIT
+  U²-Net 轻量模型 u2netp.onnx         Apache-2.0
+    （AI 抠图模型，随程序内置；来源 https://github.com/xuebinqin/U-2-Net）
   Pillow 12                          MIT-CMU (HPND)
   NumPy 2.3                          BSD-3-Clause
   Shapely 2.2                        BSD-3-Clause

@@ -204,6 +204,8 @@ class Canvas(QWidget):
         # 笔刷把区域加入/剔出选区，确认后才执行抠图。
         self._matte_gc = None           # GrabCut 掩码（np.uint8）或 None
         self._matte_preview = None      # 0/255 前景预览选区
+        self._matte_soft = None         # AI 输出的 0~255 连续 alpha（无则 None）
+        self._matte_engine = ""         # "ai" | "grabcut"
         self._matte_add = None          # 绿色笔刷种子（加入主体）
         self._matte_rm = None           # 红色笔刷种子（从主体剔除）
         self._matte_overlay = None      # 缓存的遮罩层 QImage（贴底图绘制）
@@ -1318,6 +1320,8 @@ class Canvas(QWidget):
     def _matte_clear_sel(self) -> None:
         self._matte_gc = None
         self._matte_preview = None
+        self._matte_soft = None
+        self._matte_engine = ""
         self._matte_add = None
         self._matte_rm = None
         self._matte_overlay = None
@@ -1339,18 +1343,48 @@ class Canvas(QWidget):
         mask[y0:y1, x0:x1][disk] = 255
 
     def _matte_paint_seed(self, pos: QPoint) -> None:
-        """一阶段笔刷：keep=加入主体（绿），erase=剔除（红），并刷新遮罩层。"""
+        """一阶段笔刷：keep=加入主体（绿），erase=剔除（红）。
+
+        AI 引擎下直接改选区与软边 alpha（所见即所得，无需重算）；
+        GrabCut 回退路径只记种子，松手后统一迭代重算。
+        """
         if self._matte_preview is None:
             return
         if self._matte_add is None:
             h, w = self._matte_preview.shape
             self._matte_add = np.zeros((h, w), dtype=np.uint8)
             self._matte_rm = np.zeros((h, w), dtype=np.uint8)
-        target = self._matte_add if self._matte_brush == "keep" else self._matte_rm
+        keep = self._matte_brush == "keep"
+        target = self._matte_add if keep else self._matte_rm
         self._matte_seed_dab(target, pos)
-        self._matte_dirty = True
+        if self._matte_engine == "ai":
+            if keep:
+                self._matte_seed_dab(self._matte_preview, pos)
+                if self._matte_soft is not None:
+                    self._matte_seed_dab(self._matte_soft, pos)
+            else:
+                self._matte_erase_dab(self._matte_preview, pos)
+                if self._matte_soft is not None:
+                    self._matte_erase_dab(self._matte_soft, pos)
+            self._matte_dirty = False
+        else:
+            self._matte_dirty = True
         self._matte_rebuild_overlay()
         self.update()
+
+    def _matte_erase_dab(self, mask: np.ndarray, pos: QPoint) -> None:
+        """在掩码上擦掉一个圆盘（只动局部窗口）。"""
+        h, w = mask.shape
+        r = max(2, self._matte_size // 2)
+        x0 = max(0, pos.x() - r)
+        x1 = min(w, pos.x() + r + 1)
+        y0 = max(0, pos.y() - r)
+        y1 = min(h, pos.y() + r + 1)
+        if x0 >= x1 or y0 >= y1:
+            return
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        disk = ((xx - pos.x()) ** 2 + (yy - pos.y()) ** 2) <= r * r
+        mask[y0:y1, x0:x1][disk] = 0
 
     def _matte_rebuild_overlay(self) -> None:
         """把「选区外压暗 + 边缘高亮 + 种子标记」合成一张贴底图的遮罩层。"""
@@ -1370,24 +1404,41 @@ class Canvas(QWidget):
         self._matte_overlay = matting.bgra_to_qimage(ov)
 
     def _matte_detect(self, force: bool = False) -> None:
-        """进入抠图工具 / 重新识别：本机自动识别主体，只出选区不抠图。"""
+        """进入抠图工具 / 重新识别：本机识别主体，只出选区不抠图。
+
+        VA54.2：优先用内置 u2netp（AI，边缘质量远好于 GrabCut）；
+        模型缺失或推理失败时自动回退 GrabCut，功能不中断。
+        """
         if self._matte_active:
             return
-        if self._matte_gc is not None and not force:
+        if self._matte_preview is not None and not force:
             return
-        import matting
-        res = matting.detect_subject(self.base)
-        if res is None:
-            self._matte_clear_sel()
-            self.update()
-            return
-        self._matte_gc, self._matte_preview = res
-        self._matte_add = None
-        self._matte_rm = None
-        self._matte_dirty = False
-        self._matte_rebuild_overlay()
-        if hasattr(self.style_panel, "set_matte_stage"):
-            self.style_panel.set_matte_stage(False)
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            import ai_matting
+            res = ai_matting.segment(self.base) if ai_matting.available() else None
+            if res is not None:
+                self._matte_soft, self._matte_preview = res
+                self._matte_gc = None
+                self._matte_engine = "ai"
+            else:
+                import matting
+                res = matting.detect_subject(self.base)
+                if res is None:
+                    self._matte_clear_sel()
+                    return
+                self._matte_gc, self._matte_preview = res
+                self._matte_soft = None
+                self._matte_engine = "grabcut"
+            self._matte_add = None
+            self._matte_rm = None
+            self._matte_dirty = False
+            self._matte_rebuild_overlay()
+            if hasattr(self.style_panel, "set_matte_stage"):
+                self.style_panel.set_matte_stage(False)
+        finally:
+            QApplication.restoreOverrideCursor()
         self.update()
 
     def _matte_update(self) -> None:
@@ -2359,8 +2410,12 @@ class Canvas(QWidget):
         if self._matte_source is None:
             self._matte_source = self.base.copy()
         self._push_image_snapshot()
-        self.base = matting.apply_subject_alpha(
-            self._matte_source, self._matte_preview)
+        if self._matte_soft is not None:
+            self.base = matting.apply_soft_alpha(
+                self._matte_source, self._matte_soft)
+        else:
+            self.base = matting.apply_subject_alpha(
+                self._matte_source, self._matte_preview)
         self._matte_active = True
         self._matte_overlay = None
         if hasattr(self.style_panel, "set_matte_stage"):

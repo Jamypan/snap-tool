@@ -7422,7 +7422,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.1", APP_VERSION == "VA54.1", APP_VERSION)
+    record("AV1 版本号常量为 VA54.2", APP_VERSION == "VA54.2", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8591,7 +8591,7 @@ def test_v54_shape_clip_matting() -> None:
         "保留外部（剪掉内部）", "边缘羽化", "应用裁剪", "撤销裁剪",
         "一键自动抠图", "保留", "擦除", "笔刷大小", "边缘优化",
         "第一步 · 识别主体", "加入主体", "从主体剔除", "重新识别", "执行抠图",
-        "已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，红色从主体剔除，松开笔刷即自动更新边缘。",
+        "已用本机 AI 识别主体并高亮边缘（离线）。用笔刷在图上标记：绿色补充进主体，红色从主体剔除，边画边更新。",
         "细化边缘", "去白边", "边缘平滑", "完成抠图",
         "抠图在本机完成，不联网、不上传图片。",
         "专业版包含 9 项高级功能",
@@ -8604,7 +8604,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.1", APP_VERSION == "VA54.1", APP_VERSION)
+    record("V13 版本号为 VA54.2", APP_VERSION == "VA54.2", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -8775,6 +8775,33 @@ def test_v54_shape_clip_matting() -> None:
               and m3._matte_preview is None and m3._matte_source is None)
     record("V18 完成抠图/切换工具清空选区状态", has and cleared and fin_ok,
            f"识别={has} 切工具={cleared} 完成={fin_ok}")
+
+    # V19 内置 u2netp 本机 AI 分割：模型可用且主体/背景判定正确
+    import ai_matting
+    ai_ok = ai_matting.available()
+    ai_res = ai_matting.segment(mc.base) if ai_ok else None
+    v19 = (ai_res is not None
+           and ai_res[0].shape == (300, 300)
+           and ai_res[1][150, 150] == 255 and ai_res[1][8, 8] == 0)
+    record("V19 内置 u2netp AI 分割主体正确（离线）", v19,
+           f"模型={ai_ok} path={ai_matting.model_path() if ai_ok else None}")
+
+    # V20 AI 引擎下笔刷即时改选区（加选 / 减选都不需要重算）
+    m4 = subject_canvas()
+    m4._set_tool("matte")
+    eng_ok = (m4._matte_engine == "ai" and m4._matte_soft is not None
+              and m4._matte_preview[150, 150] == 255)
+    m4._matte_brush = "keep"
+    _mdrag(m4, QPoint(15, 15), QPoint(22, 22))
+    add_now = (m4._matte_preview[18, 18] == 255
+               and m4._matte_soft[18, 18] == 255)
+    m4._matte_brush = "erase"
+    _mdrag(m4, QPoint(148, 148), QPoint(152, 152))
+    rm_now = (m4._matte_preview[150, 150] == 0
+              and m4._matte_soft[150, 150] == 0)
+    record("V20 AI 引擎笔刷即时改选区（加选/减选）",
+           eng_ok and add_now and rm_now,
+           f"引擎={m4._matte_engine} 加选={add_now} 减选={rm_now}")
 
 
 def test_w_delete_boolean() -> None:

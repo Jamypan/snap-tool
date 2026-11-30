@@ -1841,8 +1841,8 @@ class StylePanel(QWidget):
         self._matte_step1 = QLabel(t("第一步 · 识别主体"))
         root.addWidget(self._matte_step1)
         self._matte_hint = QLabel(t(
-            "已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，"
-            "红色从主体剔除，松开笔刷即自动更新边缘。"))
+            "已用本机 AI 识别主体并高亮边缘（离线）。用笔刷在图上标记："
+            "绿色补充进主体，红色从主体剔除，边画边更新。"))
         self._matte_hint.setWordWrap(True)
         root.addWidget(self._matte_hint)
         self._matte_redo_btn = _button("重新识别", "matte_redo", True, "active")
@@ -2039,8 +2039,8 @@ class StylePanel(QWidget):
         self._matte_section.setText(t("智能抠图") + "  ·  " + t("高级"))
         self._matte_step1.setText(t("第一步 · 识别主体"))
         self._matte_hint.setText(
-            t("已自动识别主体并高亮边缘。用笔刷在图上标记：绿色补充进主体，"
-              "红色从主体剔除，松开笔刷即自动更新边缘。"))
+            t("已用本机 AI 识别主体并高亮边缘（离线）。用笔刷在图上标记："
+              "绿色补充进主体，红色从主体剔除，边画边更新。"))
         self._matte_redo_btn.setText(t("重新识别"))
         self._matte_auto_btn.setText(t("执行抠图"))
         self._matte_step2.setText(t("第二步 · 手动修正"))

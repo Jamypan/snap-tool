@@ -100,6 +100,17 @@ def refine_subject(img: QImage, gc_mask: np.ndarray,
     return gc, _preview_of(gc)
 
 
+def apply_soft_alpha(img: QImage, soft: np.ndarray) -> QImage:
+    """确认抠图（AI 路径）：把 0~255 连续 alpha 直接写到图片透明度上。"""
+    arr = qimage_to_bgra(img)
+    m = np.asarray(soft, dtype=np.uint8)
+    if m.shape != arr.shape[:2]:
+        m = cv2.resize(m, (arr.shape[1], arr.shape[0]),
+                       interpolation=cv2.INTER_LINEAR)
+    arr[:, :, 3] = m
+    return bgra_to_qimage(arr)
+
+
 def apply_subject_alpha(img: QImage, preview: np.ndarray) -> QImage:
     """确认抠图：把 0/255 选区写到 alpha（3x3 高斯让硬边略微柔和）。"""
     arr = qimage_to_bgra(img)
