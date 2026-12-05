@@ -9,20 +9,23 @@ This file ships with the SnapTool distribution to declare the
 third-party components and their licenses. The About window no
 longer shows these technical details.
 
-适用版本 / Applies to: SnapTool v48 及以后
+适用版本 / Applies to: SnapTool v48 及以后（当前 VA54.2）
 ----------------------------------------------------------------
 
 1. 组件清单 / Component list
 
   Python 3.13                        PSF License Agreement
-  PySide6 6.12 (Qt 6)                LGPL-3.0（另有商业许可可选）
+  PySide6 6.12 (Qt 6)                LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+                                     （本项目选用 LGPL-3.0 选项；另有商业许可可选）
   Qt 6 运行库（Core/Gui/Widgets）     LGPL-3.0
+  shiboken6 6.12.0                   LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
   RapidOCR 3.10                      Apache-2.0
   PP-OCR 模型（随 RapidOCR 附带）     Apache-2.0
   OpenCV (opencv-python) 5.0         Apache-2.0
   ONNX Runtime 1.31                  MIT
   U²-Net 轻量模型 u2netp.onnx         Apache-2.0
     （AI 抠图模型，随程序内置；来源 https://github.com/xuebinqin/U-2-Net）
+  flatbuffers 25.12.19               Apache-2.0
   Pillow 12                          MIT-CMU (HPND)
   NumPy 2.3                          BSD-3-Clause
   Shapely 2.2                        BSD-3-Clause
@@ -30,6 +33,43 @@ longer shows these technical details.
   OmegaConf 2.4                      BSD-3-Clause
   PyYAML 6                           MIT
   PyInstaller 6.22（仅构建期）        GPL-2.0 + 启动器例外条款
+
+  截屏 / 录屏链路 / Capture & recording
+  mss 10.2.0                         MIT
+  SoundCard 0.4.6                    BSD-3-Clause
+  imageio-ffmpeg 0.6.0               BSD-2-Clause
+  FFmpeg 7.1 essentials (gyan.dev)   GPL（见第 5 节特别说明）
+  psutil 7.2.2                       BSD-3-Clause
+  pywin32 312                        PSF License
+
+  间接依赖 / Transitive dependencies
+  requests 2.34.2                    Apache-2.0
+  urllib3 2.8.0                      MIT
+  idna 3.20                          BSD-3-Clause
+  certifi 2026.7.22                  MPL-2.0（本发行版只收模块，未收 CA 证书文件）
+  chardet 7.6.0                      0BSD
+  charset-normalizer 3.5.2           MIT
+  typing_extensions 4.16.0           PSF-2.0
+  packaging 26.3                     Apache-2.0 OR BSD-2-Clause
+  python-bidi 0.6.11                 LGPL-3.0（包内附 GPL-3.0 与 LGPL-3.0 全文）
+  cffi 2.1.1                         MIT-0
+  pycparser 3.11                     BSD-3-Clause
+  attrs 26.1.0                       MIT
+  colorama 0.4.6                     BSD-3-Clause
+  colorlog 6.12.0                    MIT
+  py-cpuinfo 9.0.0                   MIT
+  cryptography 50.0.2                Apache-2.0 OR BSD-3-Clause
+  tqdm 4.70.1                        MPL-2.0 AND MIT
+  pefile 2024.8.26                   MIT
+  pywin32-ctypes 0.2.3               BSD-3-Clause
+  altgraph 0.17.5（仅构建期）        MIT
+
+  随包运行库 / Bundled runtime libraries
+  OpenSSL 3.x (libcrypto-3-x64.dll / libssl-3-x64.dll)   Apache-2.0
+  libffi-8.dll                       MIT 类许可
+  Microsoft VC++ 运行库 / Universal CRT（msvcp140.dll、
+    vcruntime140.dll、ucrtbase.dll 等）                  微软专有，按微软再分发条款
+    （来源：本地构建环境随 Python 安装包提供；具体条款请自行核实）
 
 2. LGPL 组件说明（PySide6 / Qt）
    LGPL components (PySide6 / Qt)
@@ -69,5 +109,37 @@ longer shows these technical details.
   Copyright of SnapTool's own source code and UI assets remains with
   the author. This file does not change the licensing of SnapTool
   itself.
+
+5. FFmpeg 特别说明 / FFmpeg notice（商用前必读）
+----------------------------------------------------------------
+  发行目录内 ffmpeg-win-x86_64-v7.1.exe 来自 gyan.dev 的 essentials
+  构建。实测 `ffmpeg -version` 的 configuration 含 `--enable-gpl
+  --enable-version3`，且链接了 libx264 / libx265 / libaom / libvpx 等。
+  按 FFmpeg 官方说明（https://ffmpeg.org/legal.html），启用 GPL 组件后
+  整个 FFmpeg 二进制适用 GPL，且 FFmpeg 不提供商业授权。
+
+  该可执行文件由程序以独立进程方式调用（imageio-ffmpeg 定位、录制
+  编码时启动），不与 SnapTool.exe 静态链接。但分发该二进制本身仍需
+  遵守 GPL：随发行包提供 GPL 许可全文，并提供对应的 FFmpeg 源码
+  （或书面要约，说明如何获取与所分发二进制完全一致的源码）。
+
+  本清单目前只作声明，尚未随包附带 GPL 全文与 FFmpeg 源码/书面
+  要约——商用前必须补齐，或改用 LGPL 构建的 FFmpeg，或去掉随包
+  ffmpeg.exe 改为调用用户系统已安装的 FFmpeg。上述为事实性说明，
+  不构成法律意见；具体义务请咨询律师核实。
+
+6. 核对依据 / How this list was verified
+----------------------------------------------------------------
+  组件版本与许可主要取自本机构建环境的 Python 包元数据
+  （*.dist-info/METADATA 的 License / License-Expression / Classifier），
+  随包模块取自 PyInstaller 产物内的 PYZ 归档与 _internal 目录；
+  FFmpeg 构建参数来自随包可执行文件 `-version` 实测输出；
+  PySide6 / Qt 的 LGPL 义务参考 https://www.qt.io/licensing/open-source-lgpl-obligations ；
+  FFmpeg 许可参考 https://ffmpeg.org/legal.html ；
+  U²-Net 许可参考 https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE 。
+
+  需要自行核实的项：Microsoft VC++ 运行库 / Universal CRT 的再分发条款、
+  FFmpeg 具体 GPL 版本（基于构建参数判断，未取得该二进制的官方许可
+  文本）、PP-OCRv6 模型权重的独立许可。
 
 联系方式 / Contact: 283096251@qq.com
