@@ -123,12 +123,65 @@ longer shows these technical details.
   遵守 GPL：随发行包提供 GPL 许可全文，并提供对应的 FFmpeg 源码
   （或书面要约，说明如何获取与所分发二进制完全一致的源码）。
 
-  本清单目前只作声明，尚未随包附带 GPL 全文与 FFmpeg 源码/书面
-  要约——商用前必须补齐，或改用 LGPL 构建的 FFmpeg，或去掉随包
-  ffmpeg.exe 改为调用用户系统已安装的 FFmpeg。上述为事实性说明，
-  不构成法律意见；具体义务请咨询律师核实。
+  本项目选择方案 B：保留 GPL 组件、以 GPL 开源分发。按此方案，
+  分发二进制时必须随包补齐 GPL-2.0/3.0 许可全文与 FFmpeg 对应源码
+  （或书面要约）。若日后改走闭源商用，可选路径为：改用 LGPL 构建
+  的 FFmpeg（须替换 libx264 等 GPL 编码器），或去掉随包 ffmpeg.exe
+  改为调用用户系统已安装的 FFmpeg。上述为事实性说明，不构成法律
+  意见；具体义务请咨询律师核实。
 
-6. 核对依据 / How this list was verified
+6. H.264 / AVC 专利声明 / H.264 patent notice（与第 5 节的版权问题相互独立）
+----------------------------------------------------------------
+  版权（著作权）许可与专利许可是两条独立的线：第 5 节的 GPL 说明
+  只解决代码版权与开源义务，不包含任何专利授权。H.264 / AVC
+  算法的专利由专利池管理（原 MPEG LA，2023 年并入 Via Licensing
+  Alliance，以下简称 Via LA）。
+
+  Copyright licences and patent licences are separate. The GPL notice
+  in section 5 covers copyright only and grants **no patent rights**.
+  H.264/AVC patents are administered by a patent pool (formerly MPEG
+  LA, merged into Via Licensing Alliance in 2023).
+
+  专利到期情况（参考 Google Patents 与 Via LA 专利列表，不同来源
+  可能存在出入）：
+  Patent status (per Google Patents and the Via LA patent list;
+  sources may differ):
+
+    中国 CN1922888                  2025-08-16 到期 / expired
+    欧洲 EP1709801, EP2384002       2025-01-26 到期 / expired
+    日本 JP4628216, JP4892628       2025-08-09 到期 / expired
+    加拿大 CA2525937                2024-03-30 到期 / expired
+    美国                            多数已到期，个别记载至 2027 年
+    巴西 BR PI0304568-4             2030-11-10 到期 / expired
+
+  Via LA 自 2026 年起的新费率只适用于「新申请的流媒体平台许可」
+  （OTT / FAST / 社交媒体 / 云游戏，按订阅数或月活数计费），不针对
+  桌面工具软件；传统 AVC 许可对编码器软件产品年销量 10 万台以下
+  免版税。OBS Studio、HandBrake、VLC 等开源桌面软件同样使用
+  libx264 而未向 Via LA 付费。
+
+  The new Via LA fee structure effective 2026 applies only to new
+  streaming-platform licences, not to desktop utilities. Under the
+  traditional AVC licence, encoder software products are royalty-free
+  below 100,000 units/year.
+
+  SnapTool 是面向国内用户的桌面截图 / 录屏工具：中国专利已全部到期、
+  销量远低于免费门槛，且不属于流媒体许可对象，故不单独申请 H.264
+  专利授权。若未来面向巴西 / 美国等长尾地区大规模分发，或商业规模
+  显著扩大，建议另行做正式的知识产权评估。
+
+  SnapTool does not obtain a separate H.264 patent licence under the
+  facts above. Reassess if distribution scales up, especially in
+  jurisdictions with remaining patents.
+
+  参考 / References:
+    https://via-la.com/licensing-programs/avc-h-264/
+    https://www.ffmpeg.org/legal.html
+
+  以上为事实性说明，不构成法律意见 / Factual information only,
+  not legal advice.
+
+7. 核对依据 / How this list was verified
 ----------------------------------------------------------------
   组件版本与许可主要取自本机构建环境的 Python 包元数据
   （*.dist-info/METADATA 的 License / License-Expression / Classifier），
@@ -136,6 +189,8 @@ longer shows these technical details.
   FFmpeg 构建参数来自随包可执行文件 `-version` 实测输出；
   PySide6 / Qt 的 LGPL 义务参考 https://www.qt.io/licensing/open-source-lgpl-obligations ；
   FFmpeg 许可参考 https://ffmpeg.org/legal.html ；
+  H.264 专利到期日参考 Google Patents 与 Via LA 专利列表
+  https://via-la.com/licensing-programs/avc-h-264/ ；
   U²-Net 许可参考 https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE 。
 
   需要自行核实的项：Microsoft VC++ 运行库 / Universal CRT 的再分发条款、
