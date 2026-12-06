@@ -1,4 +1,10 @@
-## 截屏助手 SnapTool VA54.3
+# 截屏助手 SnapTool VA54.3
+
+**[中文](#中文) · [English](#english)**
+
+---
+
+## 中文
 
 Windows 上一款**纯本地的截图 / 长截图 / 标注 / OCR / 抠图 / 录屏**工具。绿色免安装，解压即用，不联网上传，无水印。
 
@@ -55,8 +61,6 @@ ST-INV.20270105000000-4f3821b8f66c83b2
 - 兑换全程**本地校验，不联网、不注册账号、不上传任何信息**
 - 同一台电脑重装系统：授权文件保存在 `%APPDATA%\SnapTool\license.dat`，备份后放回即可免激活；文件若丢失，在截止时间前重新输入同一个码即可
 
----
-
 ### 下载
 
 | 文件 | 说明 |
@@ -82,3 +86,88 @@ e030f82ec92b10bbfb32a2a0125f59597d0dab0090b84bf4d2b7246081132a23
 - 绿色免安装，解压到任意目录，双击 `SnapTool.exe` 即可运行
 - 不写注册表，删掉文件夹即彻底卸载
 - 软件未做代码签名，个别杀毒软件可能误报，添加信任即可
+
+---
+
+## English
+
+A **fully offline** screenshot, scrolling capture, annotation, OCR, background removal and screen recording tool for Windows. Portable — unzip and run. Nothing is uploaded, no watermark.
+
+### What's new (a major leap from v51.1)
+
+**New: Screen recording**
+- Region, window and fullscreen recording modes; default hotkey `F9`; pause supported
+- System audio, microphone, mouse cursor and webcam overlay can be toggled independently
+- Export to MP4 or GIF
+
+**New: Offline licensing (basic use is unaffected)**
+- Screenshot, annotation and other basic features stay **free with no usage cap**
+- Advanced features require activation: scrolling capture, OCR, rotate / flip, endpoint arrows, transparent fill, canvas zoom, screen recording and more
+- Without activation you still get a daily free quota that resets at midnight
+- The machine code is generated locally with no network call; the license file is signed and tamper-resistant
+
+**Background removal upgrade**
+- Bundles a lightweight U²-Net model (~4.4 MB, fully offline) that detects the subject automatically and keeps soft hair edges
+- Green brush adds to the selection, red brush removes, both updating live while you paint
+- Falls back to GrabCut automatically if the model is missing, so it never becomes unusable
+
+**Better editing**
+- Polygon drawing: click point by point to close, draggable anchors, Bézier curvature adjustment
+- Shape cropping: keep the inside or the outside, feathering, checkerboard transparency preview
+- After cutout: keep / erase brushes, edge refinement, white-edge cleanup
+
+**Fixes**
+- Fixed transparent areas turning black when a cutout is pasted into other applications
+- Fixed the "Save As" dialog occasionally hanging
+- Fixed the app freezing on "Import license.dat"
+- Fixed window recording actually starting region recording
+- License page step 2 now shows the author's email directly — one click to email for a key (no hardcoded purchase link)
+- New orange scissors app icon
+
+### Limited-time activation code (unlocks every premium feature)
+
+```
+ST-INV.20270105000000-4f3821b8f66c83b2
+```
+
+**Redeem before 5 January 2027, 00:00. Once redeemed, it stays permanent on that machine.**
+
+How to use (**no machine code required**):
+
+1. Open SnapTool and click **About** in the main window (or **About…** in the tray menu)
+2. Switch to the **License & Upgrade** tab
+3. Paste the whole code into the input box and click **Unlock now**
+4. Restart the app — scrolling capture, OCR, rotate / flip, endpoint arrows, transparent fill, canvas zoom, shape cropping, AI cutout and screen recording are all unlocked
+
+Please note:
+
+- The code imposes **no limit on users or machines** — anyone who has it can activate
+- The license is bound to **the current PC**. On another PC, enter the same code again before the deadline; after the deadline new PCs can no longer activate with it (already-activated PCs keep working)
+- Verification is **entirely local** — no network, no account, nothing uploaded
+- Reinstalling Windows: back up `%APPDATA%\SnapTool\license.dat` and restore it afterwards, no reactivation needed; if the file is gone, just re-enter the same code before the deadline
+
+### Download
+
+| File | Notes |
+|---|---|
+| `SnapTool-win-x64.zip` | **Recommended.** Extracts on any Windows, no extra software needed |
+| `SnapTool-win-x64.7z` | Smaller download, requires 7-Zip |
+
+China mirror: **Quark Drive** — https://pan.quark.cn/s/6f33bd44816c (faster inside China; if it asks you to sign in, use the attachments above instead)
+
+### Checksums
+
+```
+SHA256 (SnapTool-win-x64.zip)
+6a240bfcc10d30399863e342ec9586646ec19af7b7b071fee230144c2d5f3480
+
+SHA256 (SnapTool-win-x64.7z)
+e030f82ec92b10bbfb32a2a0125f59597d0dab0090b84bf4d2b7246081132a23
+```
+
+### Requirements
+
+- Windows 10 / 11 (64-bit)
+- Portable: unzip anywhere and run `SnapTool.exe`
+- No registry writes; delete the folder to uninstall completely
+- The binary is not code-signed, so some antivirus products may warn — just add an exception
