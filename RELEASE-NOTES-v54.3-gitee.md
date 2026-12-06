@@ -58,13 +58,27 @@ https://github.com/Jamypan/snap-tool/releases/download/v54.3/SnapTool-win-x64.zi
 
 ### 校验
 
-```
-SHA256 (SnapTool-win-x64.zip)
-6a240bfcc10d30399863e342ec9586646ec19af7b7b071fee230144c2d5f3480
+**GitHub 上的包**
 
-SHA256 (SnapTool-win-x64.7z)
-e030f82ec92b10bbfb32a2a0125f59597d0dab0090b84bf4d2b7246081132a23
 ```
+文件: SnapTool-win-x64.zip   153 MB
+SHA256: 6a240bfcc10d30399863e342ec9586646ec19af7b7b071fee230144c2d5f3480
+
+文件: SnapTool-win-x64.7z    113 MB
+SHA256: e030f82ec92b10bbfb32a2a0125f59597d0dab0090b84bf4d2b7246081132a23
+```
+
+**Gitee 上的两个分卷（分别校验）**
+
+```
+文件: SnapTool-win-x64.7z.001   60,000 KB
+SHA256: 8d7f1a2aa8e411d085c789b07ec162115965930dd672c321a97cde59966fb198
+
+文件: SnapTool-win-x64.7z.002   53,000 KB
+SHA256: ab2c846451a3b52a8c096eecd8f275cd14f19f075f4376663e34a3bf430bceda
+```
+
+> 说明：Gitee 分卷合并后得到的 7z 与 GitHub 上的 7z **不是同一个文件**（重新压缩过，字节数略有差异），但解压出来的内容完全一致，都是 386 个文件、顶层目录 `SnapTool/`、含 `SnapTool.exe`。校验时请以各自那一组 SHA256 为准，不要拿 GitHub 的值去校验 Gitee 的分卷。
 
 ---
 
