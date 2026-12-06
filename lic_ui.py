@@ -2,14 +2,17 @@
 """授权界面（V53.2）：LicensePanel 可嵌入「关于」窗口，UpgradeDialog 为兼容壳。
 
 基础功能一直免费；9 项高级功能未授权时每天有少量免费次数，用完才提示升级。
-流程：复制机器码 → 购买页面下单拿激活码（或用邀请码）→ 粘贴 → 本地验签解锁。
+流程：复制机器码 → 邮件联系作者（或用邀请码）→ 拿到激活码 → 粘贴 → 本地验签解锁。
 V53.2 起不再有独立升级弹窗：主程序统一打开「关于」窗口的「授权与升级」Tab；
 UpgradeDialog 只保留给旧调用方 / 自测使用，不再作为程序入口。
+V54.3 起第 2 步改为 mailto 联系作者：程序里不写死任何购买链接，机器码自动
+带进邮件正文；以后购买方式若有变化，只改联系邮箱处的说明，不用升级程序。
 不联网、不扣款；机器码只在面板真正显示时才采集硬件信息。
 """
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -21,12 +24,9 @@ from PySide6.QtWidgets import (
 from i18n import LANG, t
 from clipboard_image import put_text
 from license_core import (
-    activate, daily_free_left, import_license_file, is_pro,
+    CONTACT_EMAIL, activate, daily_free_left, import_license_file, is_pro,
     machine_code,
 )
-
-# 购买页面占位，页面上线后改这里即可
-BUY_URL = "https://example.com/buy"
 
 PRO_FEATURES = (
     "滚动长截图", "OCR 取字", "旋转 / 镜像",
@@ -59,6 +59,24 @@ QLineEdit { border:1px solid #d9d4cc; border-radius:7px; padding:8px 11px;
  background:#fcfbf9; font-size:12px; }
 QLabel#result { font-size:11.5px; }
 """
+
+
+def contact_mailto(code: str | None = None) -> str:
+    """VA54.3：生成联系作者的 mailto URL，机器码放进正文。
+
+    独立成函数便于自测直接断言 URL 内容，不必真的弹邮件客户端。
+
+    编码说明（VA54.3 修正）：mailto 的 subject/body 不能用 UTF-8 百分号
+    编码——部分 Windows 邮件客户端（含本机默认客户端）会按系统 ANSI
+    代码页（简体中文 = GBK）解码 percent 字节，导致「授权咨询」变成
+    「鎺堟潗鍜ㄨ」这类乱码。这里改用 GBK 编码后再百分号化，与这类
+    客户端的解码方式一致。机器码是 ASCII，两种编码下都不受影响。
+    """
+    code = machine_code() if code is None else code
+    subject = quote("SnapTool 授权咨询".encode("gbk"))
+    body = quote(
+        f"机器码：{code}\n\n请保留机器码，作者据此为你生成激活码。".encode("gbk"))
+    return f"mailto:{CONTACT_EMAIL}?subject={subject}&body={body}"
 
 
 class LicensePanel(QWidget):
@@ -148,12 +166,13 @@ class LicensePanel(QWidget):
         s2.addWidget(n2, 0, Qt.AlignTop)
         c2 = QVBoxLayout()
         c2.setSpacing(6)
-        h2 = QLabel(t("2. 打开购买页面下单"))
+        h2 = QLabel(t("2. 获取激活码"))
         h2.setObjectName("stepTitle")
         c2.addWidget(h2)
-        buy = QPushButton(t("前往购买页面") + "  →")
+        # 按钮文字直接显示邮箱号（无需翻译，且与 CONTACT_EMAIL 单一来源）
+        buy = QPushButton(CONTACT_EMAIL + "  →")
         buy.setObjectName("ghost")
-        buy.clicked.connect(self._open_buy)
+        buy.clicked.connect(self._contact_author)
         c2.addWidget(buy)
         s2.addLayout(c2, 1)
         fs.addLayout(s2)
@@ -246,8 +265,13 @@ class LicensePanel(QWidget):
             self._result.setStyleSheet("color:#b4481f;")
             self._result.setText(t("复制失败，请手动选中机器码后 Ctrl+C"))
 
-    def _open_buy(self) -> None:
-        QDesktopServices.openUrl(QUrl(BUY_URL))
+    def _contact_author(self) -> None:
+        """VA54.3：打开系统邮件客户端联系作者，机器码自动写进正文。
+
+        程序里不写死购买链接；用户把带机器码的邮件发给作者，作者离线签发
+        激活码回传。这样现阶段能联系到作者，以后购买方式变了也不用升级程序。
+        """
+        QDesktopServices.openUrl(QUrl(contact_mailto()))
 
     def _import_file(self) -> None:
         """V53.5：选一个 license.dat 导进来激活。

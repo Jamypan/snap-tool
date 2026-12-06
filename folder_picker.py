@@ -38,7 +38,8 @@ import threading
 from ctypes import POINTER, byref, c_void_p, c_wchar_p
 from ctypes import wintypes
 
-__all__ = ["pick_folder", "pick_file", "available", "FolderPickerUnavailable"]
+__all__ = ["pick_folder", "pick_file", "pick_save_file", "available",
+           "FolderPickerUnavailable"]
 
 
 class FolderPickerUnavailable(RuntimeError):
@@ -50,6 +51,9 @@ _IS_WIN = os.name == "nt"
 # CLSID_FileOpenDialog / IID_IFileOpenDialog / IID_IShellItem
 _CLSID_FILE_OPEN_DIALOG = "{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"
 _IID_FILE_OPEN_DIALOG = "{D57C7288-D4AD-4768-BE02-9D969532D960}"
+# VA54.3：保存对话框走 IFileSaveDialog，避免 QFileDialog 在该打包环境挂起
+_CLSID_FILE_SAVE_DIALOG = "{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"
+_IID_FILE_SAVE_DIALOG = "{84BCCD23-5FDE-4CDB-AEA4-AF64B83D78AB}"
 _IID_SHELL_ITEM = "{43826D1E-E718-42EE-BC55-A1E261C37BFE}"
 
 FOS_PICKFOLDERS = 0x00000020
@@ -57,6 +61,7 @@ FOS_FORCEFILESYSTEM = 0x00000040
 FOS_NOCHANGEDIR = 0x00000008
 FOS_PATHMUSTEXIST = 0x00000800
 FOS_FILEMUSTEXIST = 0x00001000
+FOS_OVERWRITEPROMPT = 0x00000002
 
 SIGDN_FILESYSPATH = 0x80058000
 
@@ -140,14 +145,16 @@ def _shell_item(path: str) -> c_void_p | None:
 
 def _pick_blocking(title: str, initial: str | None, owner: int,
                    folder: bool = True,
-                   filters: list[tuple[str, str]] | None = None) -> str | None:
+                   filters: list[tuple[str, str]] | None = None,
+                   saving: bool = False) -> str | None:
     """在当前（STA）线程弹出原生选择窗口，取消返回 None。
 
-    folder=True 选文件夹（FOS_PICKFOLDERS）；False 选文件（FOS_FILEMUSTEXIST）。
-    filters 为 [(类型名, 通配符), ...]，仅选文件时有效。
+    folder=True 选文件夹（FOS_PICKFOLDERS）；False 选文件（FOS_FILEMUSTEXIST）；
+    saving=True 用 IFileSaveDialog 另存为（文件可不存在，默认文件名取 initial）。
+    filters 为 [(类型名, 通配符), ...]，仅选文件 / 保存时有效。
     """
-    clsid = _guid(_CLSID_FILE_OPEN_DIALOG)
-    iid = _guid(_IID_FILE_OPEN_DIALOG)
+    clsid = _guid(_CLSID_FILE_SAVE_DIALOG if saving else _CLSID_FILE_OPEN_DIALOG)
+    iid = _guid(_IID_FILE_SAVE_DIALOG if saving else _IID_FILE_OPEN_DIALOG)
     dialog = c_void_p()
     hr = _ole32.CoCreateInstance(
         byref(clsid), None, CLSCTX_INPROC_SERVER, byref(iid), byref(dialog))
@@ -156,9 +163,12 @@ def _pick_blocking(title: str, initial: str | None, owner: int,
             f"CoCreateInstance 失败：0x{hr & 0xFFFFFFFF:08X}")
 
     try:
-        # 只允许真实存在的文件系统路径；选文件夹与选文件的互斥标志分开给
-        wanted = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR
-        wanted |= FOS_PICKFOLDERS if folder else FOS_FILEMUSTEXIST
+        # 保存对话框不能用 PATHMUSTEXIST / FILEMUSTEXIST（文件还不存在）
+        if saving:
+            wanted = FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_OVERWRITEPROMPT
+        else:
+            wanted = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR
+            wanted |= FOS_PICKFOLDERS if folder else FOS_FILEMUSTEXIST
         options = wintypes.DWORD(0)
         get_options = _call(dialog, 10, ctypes.c_long, POINTER(wintypes.DWORD))
         if get_options(dialog, byref(options)) == 0:
@@ -190,6 +200,11 @@ def _pick_blocking(title: str, initial: str | None, owner: int,
                         _call(dialog, 12, ctypes.c_long, c_void_p)(dialog, item)
                     finally:
                         _release(item)
+            # 保存模式：把 initial 的文件名部分设为默认文件名
+            if saving and not os.path.isdir(initial):
+                leaf = os.path.basename(initial)
+                if leaf:
+                    _call(dialog, 15, ctypes.c_long, c_wchar_p)(dialog, leaf)
 
         hwnd = wintypes.HWND(int(owner or 0))
         hr = _call(dialog, 3, ctypes.c_long, wintypes.HWND)(dialog, hwnd) & 0xFFFFFFFF
@@ -295,14 +310,15 @@ def _bring_to_front(timeout: float = 5.0) -> None:
 
 
 def _run(title: str, initial: str | None, owner: int, folder: bool,
-         filters: list[tuple[str, str]] | None) -> str | None:
+         filters: list[tuple[str, str]] | None,
+         saving: bool = False) -> str | None:
     """统一处理 COM 套间：主线程 STA 就地弹窗，MTA 则换临时 STA 线程。"""
     if not _IS_WIN:
         raise FolderPickerUnavailable("仅支持 Windows")
 
     hr = _ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED) & 0xFFFFFFFF
     if hr in (0, 1):                     # S_OK / S_FALSE：当前线程是 STA
-        return _pick_blocking(title, initial, owner, folder, filters)
+        return _pick_blocking(title, initial, owner, folder, filters, saving)
     if hr != RPC_E_CHANGED_MODE:
         raise FolderPickerUnavailable(f"CoInitializeEx 失败：0x{hr:08X}")
 
@@ -321,7 +337,8 @@ def _run(title: str, initial: str | None, owner: int, folder: bool,
             if code not in (0, 1):
                 raise FolderPickerUnavailable(
                     f"STA 线程初始化失败：0x{code:08X}")
-            box["path"] = _pick_blocking(title, initial, 0, folder, filters)
+            box["path"] = _pick_blocking(title, initial, 0, folder, filters,
+                                         saving)
         except Exception as exc:         # noqa: BLE001
             box["error"] = exc
         finally:
@@ -382,3 +399,23 @@ def pick_file(title: str, initial: str | None = None, owner: int = 0,
     :raises FolderPickerUnavailable: 当前线程 / 环境用不了原生对话框。
     """
     return _run(title, initial, owner, folder=False, filters=filters)
+
+
+def pick_save_file(title: str, initial: str | None = None, owner: int = 0,
+                   filters: list[tuple[str, str]] | None = None) -> str | None:
+    """弹出 Windows 原生「另存为」窗口（VA54.3）。
+
+    用 IFileSaveDialog 替代 QFileDialog.getSaveFileName——后者在该打包环境
+    里会卡住界面（与导入 license.dat 同源问题）。复用与 pick_file 相同的
+    COM 套间 / STA 线程 / 事件循环机制，只是换保存对话框的 CLSID/IID，
+    且不要求目标文件已存在。
+
+    :param title: 窗口标题。
+    :param initial: 默认完整路径（目录 + 文件名），不存在也不会报错。
+    :param owner: 归属窗口句柄，0 表示无归属。
+    :param filters: [(类型名, 通配符), ...]，例如 [("PNG 图片", "*.png")]。
+    :returns: 用户选中的保存路径；取消返回 None。
+    :raises FolderPickerUnavailable: 当前环境用不了原生对话框。
+    """
+    return _run(title, initial, owner, folder=False, filters=filters,
+                saving=True)

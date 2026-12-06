@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Windows 应用图标 · 配色方案</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:34px 40px 44px; background:#f5f1e8; color:#1c1c1e;
+         font-family:"Microsoft YaHei","Segoe UI",sans-serif; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  .lede { font-size:13px; color:#6b6660; line-height:1.8; margin:0 0 26px; max-width:900px; }
+  .lede b { color:#ea6a0c; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:18px; }
+  .card { background:#fff; border:1px solid #e5dfd3; border-radius:14px; padding:20px 18px 18px;
+          box-shadow:0 2px 10px rgba(0,0,0,.04); }
+  .card.cur { border:2px solid #d8d2c6; }
+  .card.rec { border:2px solid #f97316; box-shadow:0 4px 16px rgba(249,115,22,.15); }
+  .tag { display:inline-block; font-size:10px; padding:2px 8px; border-radius:20px;
+         background:#f0ebe0; color:#8a8177; margin-left:6px; vertical-align:middle; }
+  .tag.hot { background:#ffefe2; color:#ea6a0c; }
+  .card h2 { font-size:15px; margin:0 0 2px; }
+  .card .sub { font-size:11px; color:#9b938a; margin:0 0 14px; }
+  .iconbox { height:150px; display:flex; align-items:center; justify-content:center;
+             background:repeating-conic-gradient(#f3efe7 0% 25%, #fff 0% 50%) 50%/16px 16px;
+             border-radius:10px; margin-bottom:14px; }
+  .iconbox img { width:112px; height:112px; image-rendering:auto; }
+  .swatches { display:flex; gap:6px; margin-bottom:12px; }
+  .sw { width:26px; height:26px; border-radius:7px; border:1px solid rgba(0,0,0,.08);
+        position:relative; }
+  .rows { font-size:11.5px; color:#57524c; line-height:1.95; }
+  .rows span { display:inline-block; width:52px; color:#9b938a; }
+  .note { margin-top:26px; background:#fff; border:1px solid #e5dfd3;
+          border-left:3px solid #f97316; border-radius:9px; padding:16px 20px;
+          font-size:12.5px; line-height:1.95; color:#57524c; }
+  .note b { color:#1c1c1e; }
+  .note .k { color:#ea6a0c; font-weight:bold; }
+</style>
+</head>
+<body>
+  <h1>Windows 应用图标 · 配色方案</h1>
+  <p class="lede">
+    软件主色是暖橙 <b>#f97316</b>（来源 ui_theme.py），但当前 Windows 图标是<b>蓝色渐变</b>，两者不一致。
+    下面 3 个方案<b>只改颜色</b>——圆角方块、显示器框、虚线十字、剪刀的形状和位置完全不动，仅重新上色。
+  </p>
+
+  <div class="grid">
+    <div class="card cur">
+      <h2>现状<span class="tag">对照</span></h2>
+      <p class="sub">当前 app.ico</p>
+      <div class="iconbox"><img src="png/scheme-current.png" alt="现状"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#357de0" title="背景蓝"></div>
+        <div class="sw" style="background:#3cc7cd" title="背景青"></div>
+        <div class="sw" style="background:#fcfcfc" title="白框"></div>
+        <div class="sw" style="background:#fccc00" title="黄剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>蓝→青渐变</div>
+        <div><span>框/虚线</span>白 / 青</div>
+        <div><span>剪刀</span>黄</div>
+      </div>
+    </div>
+
+    <div class="card rec">
+      <h2>方案 A · 暖橙主色<span class="tag hot">推荐</span></h2>
+      <p class="sub">主色贯穿，最贴合软件</p>
+      <div class="iconbox"><img src="png/scheme-A.png" alt="方案A"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#f97316" title="背景橙"></div>
+        <div class="sw" style="background:#fff7ed" title="奶油白"></div>
+        <div class="sw" style="background:#ffffff" title="白虚线"></div>
+        <div class="sw" style="background:#1c1c1e" title="深墨剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>暖橙渐变</div>
+        <div><span>框/虚线</span>奶油白 / 白</div>
+        <div><span>剪刀</span>深墨</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>方案 B · 深墨＋橙<span class="tag">沉稳</span></h2>
+      <p class="sub">橙作强调，反差强烈</p>
+      <div class="iconbox"><img src="png/scheme-B.png" alt="方案B"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#26262b" title="深墨底"></div>
+        <div class="sw" style="background:#f97316" title="主橙"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>深墨灰</div>
+        <div><span>框/虚线</span>主橙</div>
+        <div><span>剪刀</span>主橙</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>方案 C · 橙金双色<span class="tag">柔和</span></h2>
+      <p class="sub">主橙底＋金色点缀</p>
+      <div class="iconbox"><img src="png/scheme-C.png" alt="方案C"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#f97316" title="背景橙"></div>
+        <div class="sw" style="background:#e8a33d" title="金虚线"></div>
+        <div class="sw" style="background:#1c1c1e" title="深墨剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>暖橙渐变</div>
+        <div><span>框/虚线</span>奶油白 / 金</div>
+        <div><span>剪刀</span>深墨</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>用色出处：</b>主橙 <span class="k">#f97316</span>（ORANGE）、深墨 <span class="k">#1c1c1e</span>（INK）、
+    金 <span class="k">#e8a33d</span>（PRO）均取自 <b>ui_theme.py</b>，与软件内部配色同源。<br>
+    <b>说明：</b>① 这是静态方案图，图标形状、线条、圆角、剪刀姿态与现状<b>逐像素一致</b>，只换了颜色；
+    ② 方案 C 的金色虚线在橙底上对比偏弱，若追求清晰建议 A 或 B；
+    ③ 确认方案后才会替换 app.ico（含 16/20/24/32/40/48/64/96/128/256 共 10 个尺寸）并同步打包配置，本步不动任何程序代码。
+  </div>
+</body>
+</html>

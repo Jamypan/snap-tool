@@ -7422,7 +7422,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.2", APP_VERSION == "VA54.2", APP_VERSION)
+    record("AV1 版本号常量为 VA54.3", APP_VERSION == "VA54.3", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -7785,8 +7785,8 @@ def test_v526_clipboard_copy() -> None:
     src = Path(__file__).with_name("clipboard_image.py").read_text(encoding="utf-8")
     ok_bb1 = (
         "EmptyClipboard()" in src
-        and "SetClipboardData(CF_DIB" in src
-        and "GetClipboardData(CF_DIB)" in src
+        and "SetClipboardData(fmt, hmem)" in src
+        and "GetClipboardData(CF_DIBV5)" in src
         and "def put_image" in src
         and "clip.setImage(img)" in src
     )
@@ -7818,7 +7818,7 @@ def test_v526_clipboard_copy() -> None:
     old_put, old_has = clipboard_image._native_put, clipboard_image._native_has_image
     ok_put, text_after = False, ""
     try:
-        clipboard_image._native_put = lambda _dib: False
+        clipboard_image._native_put = lambda _dib, _dibv5=None, _png=None: False
         clipboard_image._native_has_image = lambda: False
         clip.setText("旧文本")
         ok_put = clipboard_image.put_image(img)
@@ -7858,6 +7858,41 @@ def test_v526_clipboard_copy() -> None:
     # BB7 八语言都有失败提示词条
     row = i18n_data._ROWS.get("复制失败，请重试", ())
     record("BB7 八语言失败提示词条齐全", len(row) == 8 and all(row), f"n={len(row)}")
+
+    # BB8 VA54.3 抠图透明：DIBV5 头带 alpha 掩码，透明像素 alpha 原样保留
+    dibv5 = clipboard_image._dibv5_from_qimage(img)
+    hv5 = clipboard_image._BITMAPV5HEADER.from_buffer_copy(dibv5[:124])
+    ok_bb8 = (
+        hv5.biSize == 124
+        and hv5.biBitCount == 32
+        and hv5.biCompression == clipboard_image.BI_BITFIELDS
+        and hv5.bV5RedMask == 0x00FF0000
+        and hv5.bV5GreenMask == 0x0000FF00
+        and hv5.bV5BlueMask == 0x000000FF
+        and hv5.bV5AlphaMask == 0xFF000000
+        and len(dibv5) == 124 + 6 * 4 * 4
+    )
+    record("BB8 DIBV5 带 alpha 掩码（透明不再变黑）", ok_bb8,
+           f"size={hv5.biSize} alphaMask=0x{hv5.bV5AlphaMask:08X} len={len(dibv5)}")
+
+    # BB9 DIBV5 像素里的 alpha 字节没被改成 255（透明点仍是 0）
+    # img 只有 (0,0) 和 (0,3) 是不透明，其余全透明；DIBV5 自下而上，
+    # 第一行像素对应图像 y=3 行，(0,3) 是 (40,50,60,255) BGRA
+    first_px = bytes(dibv5[124:128])
+    transparent_px = bytes(dibv5[128:132])
+    ok_bb9 = (first_px == bytes((60, 50, 40, 255))
+              and transparent_px[3] == 0)
+    record("BB9 DIBV5 透明像素 alpha 保留为 0", ok_bb9,
+           f"first={list(first_px)} transparent={list(transparent_px)}")
+
+    # BB10 PNG 格式带真透明，且 put_image 会同时写三种格式
+    png = clipboard_image._png_from_qimage(img)
+    png_ok = (png is not None and png[:8] == b"\x89PNG\r\n\x1a\n")
+    call_ok = ("_dibv5_from_qimage" in src
+               and "_png_from_qimage" in src
+               and "_native_put(dib, dibv5, png)" in src)
+    record("BB10 PNG 透明格式与三格式同时写入", png_ok and call_ok,
+           f"png={len(png) if png else 0} call={call_ok}")
 
     # BB8 八语言帮助都说明「复制图片会清掉旧文本」
     import i18n
@@ -7905,7 +7940,7 @@ def test_v526_clipboard_native_ptr() -> None:
     ok_bc4 = (
         "def _native_text_formats()" in src
         and "if not _native_text_formats():" in src
-        and "_native_put(dib) and _native_has_image()" in src
+        and "_native_put(dib, dibv5, png) and _native_has_image()" in src
     )
     record("BC4 写图后校验位图且无文本残留", ok_bc4)
 
@@ -8343,8 +8378,7 @@ def test_v532_about_license_tabs() -> None:
         # BF14 v53.5 「导入 license.dat 挂起」：主线程套间 + 取消语义 + 不冻界面
         # (1) MTA 兜底：工作线程用 OleInitialize，且 owner 必须传 0
         ok_worker = ("_ole32.OleInitialize(None)" in fp_src
-                     and "_pick_blocking(title, initial, 0, folder, filters)"
-                     in fp_src
+                     and "_pick_blocking(title, initial, 0, folder, filters," in fp_src
                      and "_bring_to_front" in fp_src
                      and "SetForegroundWindow" in fp_src)
         # (2) 取消与失败分开：只有 ERROR_CANCELLED 返回 None，其它抛异常
@@ -8604,7 +8638,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.2", APP_VERSION == "VA54.2", APP_VERSION)
+    record("V13 版本号为 VA54.3", APP_VERSION == "VA54.3", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -9099,6 +9133,113 @@ def test_w_delete_boolean() -> None:
            f"ok={ok2} rings={again.rings} bb={bb2}")
 
 
+def test_v543_contact_email() -> None:
+    """Stage V543：VA54.3 授权第 2 步改邮箱联系（无写死购买 URL）。"""
+    from urllib.parse import unquote, unquote_to_bytes
+    import lic_ui
+    from license_core import CONTACT_EMAIL
+    from snapui import CONTACT_EMAIL as UI_EMAIL
+    from i18n_data import _ROWS
+
+    # 1) 邮箱常量单一来源，snapui 与 lic_ui 共用同一份
+    record("V543-1 snapui/lic_ui 共用同一邮箱常量",
+           UI_EMAIL == CONTACT_EMAIL == "283096251@qq.com",
+           f"ui={UI_EMAIL} core={CONTACT_EMAIL}")
+
+    # 2) 不再有写死的 example.com 购买链接
+    import inspect
+    src = inspect.getsource(lic_ui)
+    record("V543-2 源码不含 example.com 购买占位链接",
+           "example.com" not in src and "BUY_URL" not in src)
+
+    # 3) mailto 结构正确：主题/正文 GBK 编码、机器码在正文
+    #    VA54.3 修正：中文改用 GBK，避免按 GBK 解码的客户端显示乱码
+    url = lic_ui.contact_mailto("0123-4567-89AB-CDEF")
+    dec = unquote(url, encoding="gbk")
+    ok_url = (url.startswith("mailto:" + CONTACT_EMAIL + "?")
+              and "subject=" in url and "body=" in url
+              and "0123-4567-89AB-CDEF" in dec
+              and "授权咨询" in dec
+              and "请保留机器码" in dec)
+    record("V543-3 mailto 含邮箱/主题/机器码", ok_url, url)
+
+    # 4) 未传 code 时现场取机器码（非空、无异常）
+    url2 = lic_ui.contact_mailto()
+    record("V543-4 默认参数现场取机器码",
+           url2.startswith("mailto:") and len(unquote(url2, encoding="gbk")) > 40,
+           url2)
+
+    # 7) 中文按 GBK 编码而非 UTF-8（按 GBK 解码得中文，按 UTF-8 解码会乱）
+    raw = unquote_to_bytes(url)
+    gbk_ok = "授权咨询" in raw.decode("gbk", "ignore")
+    utf8_would_mangle = "授权咨询" not in raw.decode("utf-8", "ignore")
+    record("V543-7 mailto 中文按 GBK 编码避免客户端乱码",
+           gbk_ok and utf8_would_mangle,
+           f"GBK解码得中文={gbk_ok} UTF8解码会乱={utf8_would_mangle}")
+
+    # 5) 新标题词条 8 语言齐全，旧词条全清
+    key = "2. 获取激活码"
+    bad = [] if key in _ROWS and len(_ROWS[key]) == 8 else [key]
+    old = [k for k in ("2. 打开购买页面下单", "前往购买页面",
+                       "2. 联系作者 / 查看购买方式", "查看购买与联系方式")
+           if k in _ROWS]
+    record("V543-5 新标题 8 语言齐全且旧词条已移除",
+           not bad and not old, f"缺失={bad} 残留旧={old}")
+
+    # 6) 按钮文字直接取邮箱常量（无需翻译、单一来源）
+    import inspect as _inspect
+    lic_src = _inspect.getsource(lic_ui)
+    btn_ok = ("QPushButton(CONTACT_EMAIL" in lic_src
+              and "t(\"查看购买与联系方式\")" not in lic_src)
+    record("V543-6 按钮文字直接显示邮箱常量", btn_ok)
+
+
+def test_v543_save_and_transparency() -> None:
+    """Stage V543b：VA54.3 保存改原生对话框 + 剪贴板透明修复。"""
+    from pathlib import Path
+
+    snap_src = Path(__file__).with_name("snap.py").read_text(encoding="utf-8")
+    fp_src = Path(__file__).with_name("folder_picker.py").read_text(encoding="utf-8")
+    print("\n--- Stage V543b: 保存不挂起 / 抠图透明粘贴 ---")
+
+    # 1) folder_picker 新增 IFileSaveDialog 入口
+    ok1 = (
+        "def pick_save_file(" in fp_src
+        and "_CLSID_FILE_SAVE_DIALOG" in fp_src
+        and "_IID_FILE_SAVE_DIALOG" in fp_src
+        and "FOS_OVERWRITEPROMPT" in fp_src
+        and "saving=True" in fp_src
+    )
+    record("V543b-1 新增 IFileSaveDialog 原生保存入口", ok1)
+
+    # 2) GUID 值正确（微软 .NET 源码里的权威值）
+    ok2 = ("C0B4E2F3-BA21-4773-8DBA-335EC946EB8B" in fp_src
+           and "84BCCD23-5FDE-4CDB-AEA4-AF64B83D78AB" in fp_src)
+    record("V543b-2 保存对话框 GUID 正确", ok2)
+
+    # 3) snap.py 三处保存统一走 ask_save_path，不再直接调 getSaveFileName
+    direct = [ln.strip() for ln in snap_src.splitlines()
+              if "QFileDialog.getSaveFileName(" in ln
+              and not ln.strip().startswith("#")]
+    ok3 = ("def ask_save_path(" in snap_src
+           and "pick_save_file(title, str(default), owner, filters)" in snap_src
+           and snap_src.count("path = ask_save_path(") == 3
+           and len(direct) == 1)   # 仅 ask_save_path 回退里保留一处
+    record("V543b-3 三处保存改走原生对话框", ok3,
+           f"ask_save_path调用={snap_src.count('path = ask_save_path(')} 直接调用={len(direct)}")
+
+    # 4) 回退分支保留（原生不可用时仍能保存）
+    ok4 = ("except Exception:" in snap_src
+           and "FolderPickerUnavailable" in snap_src)
+    record("V543b-4 原生失败回退 Qt 对话框", ok4)
+
+    # 5) 新增 PNG/JPEG 单语言词条齐全
+    from i18n_data import _ROWS
+    bad = [k for k in ("PNG 图片", "JPEG 图片")
+           if k not in _ROWS or len(_ROWS[k]) != 8]
+    record("V543b-5 PNG/JPEG 词条八语言齐全", not bad, f"缺失={bad}")
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -9174,6 +9315,8 @@ if __name__ == "__main__":
     test_v532_about_license_tabs()
     test_v54_shape_clip_matting()
     test_w_delete_boolean()
+    test_v543_contact_email()
+    test_v543_save_and_transparency()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

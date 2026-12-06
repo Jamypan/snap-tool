@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.2" flood-color="#000000" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+  <!-- 圆角底 -->
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#gloss)"/>
+  <!-- 显示器 -->
+  <g fill="none" stroke="#fff7ed" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="46" y="56" width="142" height="106" rx="13" stroke-width="9"/>
+    <rect x="60" y="70" width="114" height="78" rx="5" stroke-width="4.5"/>
+    <path d="M117 162 v15 M94 181 h46" stroke-width="9"/>
+  </g>
+  <!-- 虚线十字 -->
+  <g stroke="#ffffff" stroke-width="4.5" stroke-dasharray="10 8" stroke-linecap="round">
+    <path d="M70 109 H164"/>
+    <path d="M117 77 V141"/>
+  </g>
+  <!-- 剪刀：两片尖头刀刃 + 连接杆 + 双圆环手柄，整体纯白 -->
+  <g filter="url(#sh)">
+    <!-- 刀刃（尖头三角） -->
+    <path d="M126 96 L183 149 L176 158 Z" fill="#ffffff"/>
+    <path d="M160 84 L183 149 L175 157 Z" fill="#ffffff"/>
+    <!-- 连接杆 -->
+    <path d="M179 155 L210 178" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+    <path d="M177 155 L150 193" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+    <!-- 圆环手柄 -->
+    <circle cx="212" cy="180" r="16.5" fill="none" stroke="#ffffff" stroke-width="8.5"/>
+    <circle cx="150" cy="194" r="16.5" fill="none" stroke="#ffffff" stroke-width="8.5"/>
+    <!-- 铆钉 -->
+    <circle cx="179" cy="153" r="6" fill="#ffffff"/>
+  </g>
+</svg>

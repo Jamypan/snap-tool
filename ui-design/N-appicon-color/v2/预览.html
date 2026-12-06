@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>Windows 应用图标 · 矢量重做方案</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:32px 40px 40px;background:#f5f1e8;color:#1c1c1e;font-family:"Microsoft YaHei","Segoe UI",sans-serif}
+h1{font-size:23px;margin:0 0 6px}
+.lede{font-size:12.5px;color:#6b6660;line-height:1.8;margin:0 0 24px;max-width:900px}
+.lede b{color:#ea6a0c}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:#fff;border:1px solid #e5dfd3;border-radius:14px;padding:18px}
+.card.rec{border:2px solid #f97316;box-shadow:0 4px 16px rgba(249,115,22,.15)}
+h2{font-size:14px;margin:0 0 12px}
+.tag{font-size:10px;padding:2px 8px;border-radius:20px;background:#f0ebe0;color:#8a8177;margin-left:6px}
+.tag.hot{background:#ffefe2;color:#ea6a0c}
+.iconbox{height:190px;display:flex;align-items:center;justify-content:center;background:repeating-conic-gradient(#f3efe7 0% 25%,#fff 0% 50%) 50%/16px 16px;border-radius:10px;margin-bottom:12px}
+.iconbox img{width:168px;height:168px}
+.swatches{display:flex;gap:6px;margin-bottom:10px}
+.sw{width:26px;height:26px;border-radius:7px;border:1px solid rgba(0,0,0,.08)}
+.rows{font-size:11.5px;color:#57524c;line-height:1.9}
+.rows span{display:inline-block;width:52px;color:#9b938a}
+.note{margin-top:24px;background:#fff;border:1px solid #e5dfd3;border-left:3px solid #f97316;border-radius:9px;padding:15px 20px;font-size:12.5px;line-height:1.9;color:#57524c}
+.note b{color:#1c1c1e}
+</style></head><body>
+  <h1>Windows 应用图标 · 矢量重做方案</h1>
+  <p class="lede">上一版位图放大后边缘发糊、剪刀出现杂色。这次<b>全部用 SVG 矢量重绘</b>——线条锐利、任意放大不糊；<b>剪刀三案统一纯白</b>，形状、角度、位置完全一致，只换背景与框线配色。软件主色 <b>#f97316</b>。</p>
+  <div class="grid">
+    <div class="card rec">
+      <h2>方案 A · 暖橙主色<span class="tag hot">推荐</span></h2>
+      <div class="iconbox"><img src="A.svg" alt="方案A"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#fb923c" title="背景渐变起"></div>
+        <div class="sw" style="background:#ea580c" title="背景渐变止"></div>
+        <div class="sw" style="background:#fff7ed" title="显示器框"></div>
+        <div class="sw" style="background:#ffffff" title="剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>#fb923c → #ea580c</div>
+        <div><span>显示器</span>#fff7ed</div>
+        <div><span>虚线</span>#ffffff</div>
+        <div><span>剪刀</span>#ffffff（三案统一）</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>方案 B · 深墨＋橙<span class="tag">备选</span></h2>
+      <div class="iconbox"><img src="B.svg" alt="方案B"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#2b2b30" title="背景渐变起"></div>
+        <div class="sw" style="background:#141418" title="背景渐变止"></div>
+        <div class="sw" style="background:#f97316" title="显示器框"></div>
+        <div class="sw" style="background:#ffffff" title="剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>#2b2b30 → #141418</div>
+        <div><span>显示器</span>#f97316</div>
+        <div><span>虚线</span>#f97316</div>
+        <div><span>剪刀</span>#ffffff（三案统一）</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>方案 C · 橙红双色<span class="tag">备选</span></h2>
+      <div class="iconbox"><img src="C.svg" alt="方案C"></div>
+      <div class="swatches">
+        <div class="sw" style="background:#ea580c" title="背景渐变起"></div>
+        <div class="sw" style="background:#b91c1c" title="背景渐变止"></div>
+        <div class="sw" style="background:#fff7ed" title="显示器框"></div>
+        <div class="sw" style="background:#ffffff" title="剪刀"></div>
+      </div>
+      <div class="rows">
+        <div><span>背景</span>#ea580c → #b91c1c</div>
+        <div><span>显示器</span>#fff7ed</div>
+        <div><span>虚线</span>#ffffff</div>
+        <div><span>剪刀</span>#ffffff（三案统一）</div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><b>改动范围：</b>只重画 app.ico 这一个 Windows 应用图标，软件内部所有按钮、图标一律不动。<b>配色出处：</b>主橙 #f97316（ORANGE）、深墨、奶油白均取自 ui_theme.py。<b>说明：</b>这是静态方案图，确认后才替换 app.ico 的 10 个尺寸并同步打包配置。</div>
+</body></html>

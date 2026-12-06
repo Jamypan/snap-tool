@@ -24,10 +24,14 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 CF_DIB = 8
+CF_DIBV5 = 17                  # 带 alpha 掩码的 DIB，粘贴到 PS / 微信等保留透明
 CF_TEXT = 1
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
 BI_RGB = 0
+BI_BITFIELDS = 3
+LCS_WINDOWS_COLOR_SPACE = 0x57696E20   # 'Win '
+LCS_GM_IMAGES = 4
 
 
 def _setup_win32():
@@ -54,6 +58,8 @@ def _setup_win32():
     u32.GetClipboardData.restype = ctypes.c_void_p
     u32.EnumClipboardFormats.argtypes = [wintypes.UINT]
     u32.EnumClipboardFormats.restype = wintypes.UINT
+    u32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+    u32.RegisterClipboardFormatW.restype = wintypes.UINT
     k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
     k32.GlobalAlloc.restype = ctypes.c_void_p
     k32.GlobalLock.argtypes = [ctypes.c_void_p]
@@ -84,6 +90,47 @@ class _BITMAPINFOHEADER(ctypes.Structure):
     ]
 
 
+class _CIEXYZ(ctypes.Structure):
+    _fields_ = [
+        ("ciexyzX", wintypes.DWORD),
+        ("ciexyzY", wintypes.DWORD),
+        ("ciexyzZ", wintypes.DWORD),
+    ]
+
+
+class _CIEXYZTRIPLE(ctypes.Structure):
+    _fields_ = [
+        ("ciexyzRed", _CIEXYZ),
+        ("ciexyzGreen", _CIEXYZ),
+        ("ciexyzBlue", _CIEXYZ),
+    ]
+
+
+class _BITMAPV5HEADER(ctypes.Structure):
+    """BITMAPV5HEADER：比 BITMAPINFOHEADER 多出四个通道掩码。
+
+    VA54.3 修正：抠图结果粘到别的软件透明变黑，根因是旧代码只写
+    CF_DIB + BI_RGB——这个格式没有 alpha 掩码，粘贴目标把 32 位 DIB
+    的第 4 个字节当“未使用”，透明像素就显示成黑色。CF_DIBV5 用
+    BI_BITFIELDS + bV5AlphaMask=0xFF000000 明确告诉对方第四通道是 alpha。
+    """
+    _fields_ = _BITMAPINFOHEADER._fields_ + [
+        ("bV5RedMask", wintypes.DWORD),
+        ("bV5GreenMask", wintypes.DWORD),
+        ("bV5BlueMask", wintypes.DWORD),
+        ("bV5AlphaMask", wintypes.DWORD),
+        ("bV5CSType", wintypes.DWORD),
+        ("bV5Endpoints", _CIEXYZTRIPLE),
+        ("bV5GammaRed", wintypes.DWORD),
+        ("bV5GammaGreen", wintypes.DWORD),
+        ("bV5GammaBlue", wintypes.DWORD),
+        ("bV5Intent", wintypes.DWORD),
+        ("bV5ProfileData", wintypes.DWORD),
+        ("bV5ProfileSize", wintypes.DWORD),
+        ("bV5Reserved", wintypes.DWORD),
+    ]
+
+
 def _dib_from_qimage(img: QImage) -> bytes | None:
     """QImage → 32 位自下而上 DIB 字节串（含 BITMAPINFOHEADER）。"""
     try:
@@ -110,6 +157,51 @@ def _dib_from_qimage(img: QImage) -> bytes | None:
         return None
 
 
+def _dibv5_from_qimage(img: QImage) -> bytes | None:
+    """QImage → 带 alpha 掩码的 CF_DIBV5 字节串（VA54.3）。
+
+    用 BITMAPV5HEADER + BI_BITFIELDS，四个掩码分别给 R/G/B/A。QImage 的
+    Format_ARGB32 底层字节序在小端机器上就是 B,G,R,A，与掩码一致，
+    直接倒序逐行拷贝即可；alpha 字节原样保留，透明区不会被涂黑。
+    """
+    try:
+        src = (img if img.format() == QImage.Format_ARGB32
+               else img.convertToFormat(QImage.Format_ARGB32))
+        w, h = src.width(), src.height()
+        if w <= 0 or h <= 0:
+            return None
+        bpl = src.bytesPerLine()
+        raw = bytes(src.constBits())
+        if len(raw) < bpl * h:
+            return None
+        pixels = b"".join(raw[y * bpl:(y + 1) * bpl] for y in range(h - 1, -1, -1))
+        hdr = _BITMAPV5HEADER(
+            ctypes.sizeof(_BITMAPV5HEADER), w, h, 1, 32, BI_BITFIELDS,
+            len(pixels), 0, 0, 0, 0,
+            0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000,
+            LCS_WINDOWS_COLOR_SPACE, _CIEXYZTRIPLE(), 0, 0, 0,
+            LCS_GM_IMAGES, 0, 0, 0,
+        )
+        return bytes(hdr) + pixels
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _png_from_qimage(img: QImage) -> bytes | None:
+    """QImage → PNG 字节串：部分软件（Office / 浏览器）优先读 PNG 剪贴板格式。"""
+    try:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        if not buf.open(QIODevice.WriteOnly):
+            return None
+        ok = img.save(buf, "PNG")
+        buf.close()
+        return bytes(ba) if ok and len(ba) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _open_clipboard(user32, tries: int = 8) -> bool:
     """剪贴板可能被别的程序短暂占用，短间隔重试。"""
     for _ in range(max(1, tries)):
@@ -119,42 +211,55 @@ def _open_clipboard(user32, tries: int = 8) -> bool:
     return False
 
 
-def _native_put(dib: bytes) -> bool:
-    """用 Win32 API 清空剪贴板并写入 DIB。"""
+def _set_clipboard_bytes(user32, kernel32, fmt: int, data: bytes) -> bool:
+    """把一段字节写进已打开的剪贴板的某个格式；成功后句柄归系统。
+
+    必须在 OpenClipboard / EmptyClipboard 之后、CloseClipboard 之前调用。
+    """
+    hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if not hmem:
+        return False
+    ptr = kernel32.GlobalLock(hmem)
+    if not ptr:
+        kernel32.GlobalFree(hmem)
+        return False
+    try:
+        ctypes.memmove(ptr, data, len(data))
+    finally:
+        kernel32.GlobalUnlock(hmem)
+    if not user32.SetClipboardData(fmt, hmem):
+        kernel32.GlobalFree(hmem)
+        return False
+    return True                      # 成功后不能 GlobalFree，内存归系统
+
+
+def _native_put(dib: bytes, dibv5: bytes | None = None,
+                png: bytes | None = None) -> bool:
+    """清空剪贴板并写入位图；CF_DIBV5/PNG 有值时一并写入以保留透明。
+
+    VA54.3：dib（CF_DIB）保留做兼容，dibv5 带 alpha 掩码、png 是真透明，
+    三种格式同时提供，让不同粘贴目标各取所需。只要有一种写成功就算成功。
+    """
     user32, kernel32 = _user32, _kernel32
     if user32 is None or kernel32 is None:
         return False
     if not _open_clipboard(user32):
         return False
-    hmem = None
     try:
         if not user32.EmptyClipboard():
             return False
-        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(dib))
-        if not hmem:
-            return False
-        ptr = kernel32.GlobalLock(hmem)
-        if not ptr:
-            kernel32.GlobalFree(hmem)
-            hmem = None
-            return False
-        try:
-            ctypes.memmove(ptr, dib, len(dib))
-        finally:
-            kernel32.GlobalUnlock(hmem)
-        if not user32.SetClipboardData(CF_DIB, hmem):
-            kernel32.GlobalFree(hmem)
-            hmem = None
-            return False
-        # 成功后内存归系统所有，不能再 GlobalFree
-        hmem = None
-        return True
+        ok = False
+        # 先写带 alpha 的格式，再写兼容格式；后者失败不影响透明格式
+        if dibv5:
+            ok = _set_clipboard_bytes(user32, kernel32, CF_DIBV5, dibv5) or ok
+        if png:
+            fmt = user32.RegisterClipboardFormatW("PNG")
+            if fmt:
+                ok = _set_clipboard_bytes(user32, kernel32, fmt, png) or ok
+        if dib:
+            ok = _set_clipboard_bytes(user32, kernel32, CF_DIB, dib) or ok
+        return ok
     finally:
-        if hmem is not None:
-            try:
-                kernel32.GlobalFree(hmem)
-            except Exception:  # noqa: BLE001
-                pass
         user32.CloseClipboard()
 
 
@@ -166,7 +271,8 @@ def _native_has_image() -> bool:
     if not _open_clipboard(user32, tries=3):
         return False
     try:
-        return bool(user32.GetClipboardData(CF_DIB))
+        return bool(user32.GetClipboardData(CF_DIBV5)
+                    or user32.GetClipboardData(CF_DIB))
     except Exception:  # noqa: BLE001
         return False
     finally:
@@ -319,10 +425,12 @@ def put_image(img: QImage) -> bool:
         pass
 
     dib = _dib_from_qimage(img) if use_native else None
-    if dib:
+    dibv5 = _dibv5_from_qimage(img) if use_native else None
+    png = _png_from_qimage(img) if use_native else None
+    if dib or dibv5:
         for _ in range(3):
             try:
-                if _native_put(dib) and _native_has_image():
+                if (_native_put(dib, dibv5, png) and _native_has_image()):
                     # 图片在位且旧文本已清除才算真正成功
                     if not _native_text_formats():
                         return True

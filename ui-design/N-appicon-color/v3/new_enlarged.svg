@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.20"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="2" dy="5" stdDeviation="4" flood-color="#7c2d12" flood-opacity="0.35"/>
+    </filter>
+    <filter id="softshadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#9a3412" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+  <!-- 橙色渐变圆角底 -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#gloss)"/>
+  <!-- 放大后的图案（以重心282,274为中心放大1.10倍并轻微居中） -->
+  <g transform="translate(252,262) scale(1.10) translate(-282,-274)">
+  <!-- 显示器：原白色 → 浅灰 -->
+  <g fill="none" stroke="#d9d9d9" stroke-linejoin="round" stroke-linecap="round" filter="url(#shadow)">
+    <rect x="92" y="112" width="286" height="212" rx="26" stroke-width="17"/>
+    <rect x="121" y="141" width="228" height="154" rx="10" stroke-width="9"/>
+    <path d="M235 324 v30 M188 360 h94" stroke-width="17"/>
+  </g>
+  <!-- 青色虚线十字（保留原样） -->
+  <g stroke="#d9d9d9" stroke-width="10" stroke-dasharray="20 16" stroke-linecap="round">
+    <path d="M140 218 H330"/>
+    <path d="M235 154 V272"/>
+  </g>
+  <!-- 剪刀：原黄色 → 纯白，带描边立体感 -->
+  <g filter="url(#softshadow)">
+    <!-- 两片刀刃（尖头） -->
+    <path d="M252 208 L370 322 L360 336 Z" fill="#ffffff"/>
+    <path d="M300 176 L370 322 L358 334 Z" fill="#ffffff"/>
+    <!-- 连接杆 -->
+    <path d="M365 329 L430 372" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
+    <path d="M360 330 L336 396" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
+    <!-- 圆环手柄 -->
+    <circle cx="438" cy="378" r="34" fill="none" stroke="#ffffff" stroke-width="17"/>
+    <circle cx="332" cy="402" r="34" fill="none" stroke="#ffffff" stroke-width="17"/>
+    <!-- 铆钉 -->
+    <circle cx="365" cy="327" r="12" fill="#ea580c"/>
+  </g>
+  </g>
+</svg>

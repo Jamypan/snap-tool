@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>图标改色 · 前后对比</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:36px 44px;background:#f5f1e8;color:#1c1c1e;font-family:"Microsoft YaHei","Segoe UI",sans-serif}
+h1{font-size:23px;margin:0 0 6px}
+.lede{font-size:12.5px;color:#6b6660;line-height:1.8;margin:0 0 26px}
+.lede b{color:#ea6a0c}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;max-width:900px}
+.card{background:#fff;border:1px solid #e5dfd3;border-radius:14px;padding:18px;text-align:center}
+.card.new{border:2px solid #f97316;box-shadow:0 4px 16px rgba(249,115,22,.14)}
+h2{font-size:15px;margin:0 0 14px}
+img{width:300px;height:300px;image-rendering:auto}
+.changes{margin-top:24px;background:#fff;border:1px solid #e5dfd3;border-left:3px solid #f97316;border-radius:9px;padding:16px 20px;font-size:12.5px;line-height:2;color:#57524c;max-width:900px}
+.changes b{color:#1c1c1e}
+.sw{display:inline-block;width:18px;height:18px;border-radius:5px;vertical-align:middle;margin-right:5px;border:1px solid rgba(0,0,0,.1)}
+</style></head><body>
+<h1>Windows 应用图标 · 按参考图改色</h1>
+<p class="lede">按你给的参考图重绘，<b>构图与线条保持不变</b>，只改四处颜色。在原图上逐像素换色。</p>
+<div class="grid">
+  <div class="card"><h2>参考图（原）</h2><img src="png/reference.png" alt="原图"></div>
+  <div class="card new"><h2>新图</h2><img src="png/new.png" alt="新图"></div>
+</div>
+<div class="changes">
+  <b>改动四处：</b><br>
+  ① <b>背景</b>：<span class="sw" style="background:#357de0"></span><span class="sw" style="background:#3cc7cd"></span> 蓝青渐变 → <span class="sw" style="background:#fb923c"></span><span class="sw" style="background:#ea580c"></span> 橙色渐变<br>
+  ② <b>显示器框</b>：<span class="sw" style="background:#fcfcfc"></span> 白色 → <span class="sw" style="background:#d9d9d9"></span> 浅灰<br>
+  ③ <b>剪刀</b>：<span class="sw" style="background:#fccc00"></span> 黄色 → <span class="sw" style="background:#ffffff"></span> 纯白<br>
+  ④ <b>十字虚线</b>：<span class="sw" style="background:#22e0e0"></span> 青色 → <span class="sw" style="background:#d9d9d9"></span> 浅灰（与显示器框同色）<br>剪刀形状与原图标逐像素一致，纯白色保持不变。
+</div>
+</body></html>

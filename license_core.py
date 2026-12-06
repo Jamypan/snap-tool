@@ -27,6 +27,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# 联系作者的邮箱（VA54.3：授权页第 2 步用它生成 mailto，不写死任何购买 URL）。
+# 放在这里是为了让 snapui.py 与 lic_ui.py 共用同一份定义，避免二者循环导入。
+CONTACT_EMAIL = "283096251@qq.com"
+
 # 签发/验签共用密钥。签发工具 license_tool.py 必须保管好，不要随 exe 发出去。
 _SECRET = b"SnapTool-Offline-License-V53-20261128-DoNotShare"
 

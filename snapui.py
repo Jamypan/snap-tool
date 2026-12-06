@@ -34,7 +34,7 @@ from hotkeys import CAPTURE_MODES, Hotkey, mode_label
 from i18n import LANG, app_name, language_choices, language_label, t
 from i18n_docs import about_html, cli_help, cli_help_html, help_html
 from lic_ui import LicensePanel
-from license_core import daily_free_left, is_pro
+from license_core import CONTACT_EMAIL, daily_free_left, is_pro
 from recording_ui import RecordPanel
 from ui_theme import (
     BAR_HEIGHT,
@@ -66,8 +66,8 @@ from ui_theme import (
 # 常量保留简体中文：配置目录名、exe 名、自检与旧版脚本都依赖它，
 # 界面上显示的程序名统一用随语言变化的 app_name()。
 APP_NAME = "截屏助手"
-APP_VERSION = "VA54.2"       # 「关于」窗口显示的版本号；改版本只改这一处
-CONTACT_EMAIL = "283096251@qq.com"
+APP_VERSION = "VA54.3"       # 「关于」窗口显示的版本号；改版本只改这一处
+# 邮箱统一在 license_core 定义，lic_ui 与 snapui 共用（避免循环导入）。
 
 # 画笔平滑度档位显示文案（key 用中文原文，走 i18n 翻译）
 PEN_SMOOTH_LABELS = {

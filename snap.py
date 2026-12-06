@@ -300,6 +300,35 @@ def save_qimage(img: QImage, path: Path) -> None:
         raise OSError(t("保存失败：{path}", path=path))
 
 
+def ask_save_path(default: Path, title: str, parent=None) -> str | None:
+    """弹「另存为」窗口，优先用原生 IFileSaveDialog，失败才回退 Qt。
+
+    VA54.3：QFileDialog.getSaveFileName 在该打包环境里会挂起（与之前
+    license.dat 导入同源），所以保存也走 folder_picker 的 COM 原生对话框。
+    用户取消一律返回 None，两种路径行为一致。
+    """
+    filters = [
+        (t("PNG 图片"), "*.png"),
+        (t("JPEG 图片"), "*.jpg"),
+    ]
+    try:
+        from folder_picker import FolderPickerUnavailable, pick_save_file
+        owner = 0
+        if parent is not None:
+            try:
+                win = parent.window() if hasattr(parent, "window") else parent
+                if win is not None and win.isVisible():
+                    owner = int(win.winId())
+            except Exception:  # noqa: BLE001
+                owner = 0
+        return pick_save_file(title, str(default), owner, filters)
+    except Exception:  # noqa: BLE001 —— 原生对话框不可用，回退 Qt
+        path, _ = QFileDialog.getSaveFileName(
+            parent, title, str(default),
+            f"{t('PNG 图片')} (*.png);;{t('JPEG 图片')} (*.jpg)")
+        return path or None
+
+
 # ---------------------------------------------------------------------------
 # 后台工作线程
 # ---------------------------------------------------------------------------
@@ -519,9 +548,7 @@ class PreviewWindow(QWidget):
 
     def _save(self) -> None:
         default = self.save_dir / f"{t('长截图_')}{datetime.now():%Y%m%d_%H%M%S}.png"
-        path, _ = QFileDialog.getSaveFileName(
-            self, t("保存长截图"), str(default), t("PNG 图片 (*.png);;JPEG 图片 (*.jpg)")
-        )
+        path = ask_save_path(default, t("保存长截图"), self)
         if not path:
             return
         try:
@@ -1626,9 +1653,7 @@ class App:
 
     def _save_image(self, img: QImage) -> None:
         default = self.save_dir / f"{t('截图_')}{datetime.now():%Y%m%d_%H%M%S}.png"
-        path, _ = QFileDialog.getSaveFileName(
-            None, t("保存截图"), str(default), t("PNG 图片 (*.png);;JPEG 图片 (*.jpg)")
-        )
+        path = ask_save_path(default, t("保存截图"))
         if not path:
             return
         try:
@@ -1869,9 +1894,7 @@ class App:
         if self.editor is None:
             return
         default = self.save_dir / f"{t('截图_')}{datetime.now():%Y%m%d_%H%M%S}.png"
-        path, _ = QFileDialog.getSaveFileName(
-            None, t("保存截图"), str(default), t("PNG 图片 (*.png);;JPEG 图片 (*.jpg)")
-        )
+        path = ask_save_path(default, t("保存截图"))
         if not path:
             return
         try:

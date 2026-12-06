@@ -408,6 +408,8 @@ _ROWS: dict[str, tuple[str, ...]] = {
         "PNG 이미지 (*.png);;JPEG 이미지 (*.jpg)", "Image PNG (*.png);;Image JPEG (*.jpg)",
         "PNG-Bild (*.png);;JPEG-Bild (*.jpg)", "Imagen PNG (*.png);;Imagen JPEG (*.jpg)",
     ),
+    "PNG 图片": ("PNG 图片", "PNG 圖片", "PNG Image", "PNG 画像", "PNG 이미지", "Image PNG", "PNG-Bild", "Imagen PNG"),
+    "JPEG 图片": ("JPEG 图片", "JPEG 圖片", "JPEG Image", "JPEG 画像", "JPEG 이미지", "Image JPEG", "JPEG-Bild", "Imagen JPEG"),
     "保存截图": ("保存截图", "儲存截圖", "Save Screenshot", "スクリーンショットを保存", "스크린샷 저장", "Enregistrer la capture", "Aufnahme speichern", "Guardar captura"),
     "保存长截图": ("保存长截图", "儲存長截圖", "Save Long Capture", "長いキャプチャを保存", "스크롤 캡처 저장", "Enregistrer la capture longue", "Scroll-Aufnahme speichern", "Guardar captura larga"),
     "已保存：{path}": (
@@ -1749,11 +1751,13 @@ _ROWS.update({
         "1. Copier l'identifiant machine", "1. Maschinen-ID kopieren",
         "1. Copiar ID de máquina",
     ),
-    "2. 打开购买页面下单": (
-        "2. 打开购买页面下单", "2. 開啟購買頁面下單", "2. Open purchase page",
-        "2. 購入ページを開く", "2. 구매 페이지 열기",
-        "2. Ouvrir la page d'achat", "2. Kaufseite öffnen",
-        "2. Abrir página de compra",
+    "2. 获取激活码": (
+        "2. 获取激活码", "2. 取得啟動碼",
+        "2. Get your activation code",
+        "2. アクティベーションコードを取得", "2. 활성화 코드 받기",
+        "2. Obtenir le code d'activation",
+        "2. Aktivierungscode erhalten",
+        "2. Obtener código de activación",
     ),
     "3. 输入激活码或邀请码": (
         "3. 输入激活码或邀请码", "3. 輸入啟動碼或邀請碼",
@@ -1763,11 +1767,6 @@ _ROWS.update({
         "3. Saisir le code d'activation ou d'invitation",
         "3. Aktivierungs- oder Einladungscode eingeben",
         "3. Ingrese código de activación o invitación",
-    ),
-    "前往购买页面": (
-        "前往购买页面", "前往購買頁面", "Go to purchase page",
-        "購入ページへ", "구매 페이지로",
-        "Aller à la page d'achat", "Zur Kaufseite", "Ir a la página de compra",
     ),
     "在这里粘贴激活码或邀请码…": (
         "在这里粘贴激活码或邀请码…", "在這裡貼上啟動碼或邀請碼…",
