@@ -7,7 +7,7 @@
 2. 激活码绑定机器码：ST-PERM-<机器码短哈希>-<签名>，一机一码。
 3. 邀请码不绑机器：ST-INV-<到期时间>-<签名>，任何机器可用，但必须在
    到期时间之前兑换；兑换成功后写入本机 license.dat，等同永久授权。
-   默认截止 2027-11-29 10:59:59，调试可用 SNAPTOOL_INVITE_DEADLINE 覆盖。
+   默认截止为当前时间30天后，调试可用 SNAPTOOL_INVITE_DEADLINE 覆盖。
 4. 授权状态存 %APPDATA%/SnapTool/license.dat（或 SNAPTOOL_HOME/license.dat），
    带 HMAC 签名，防手改。
 5. 验签只用标准库 hmac/hashlib，不联网、不扣款、不依赖第三方包。
@@ -24,7 +24,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # 联系作者的邮箱（VA54.3：授权页第 2 步用它生成 mailto，不写死任何购买 URL）。
@@ -34,11 +34,21 @@ CONTACT_EMAIL = "283096251@qq.com"
 # 签发/验签共用密钥。签发工具 license_tool.py 必须保管好，不要随 exe 发出去。
 _SECRET = b"SnapTool-Offline-License-V53-20261128-DoNotShare"
 
-# 邀请码默认截止时间（用户指定：2027-11-29 10:59:59）
+# 邀请码默认截止时间（当前时间30天后，北京时间）
 # 调试期可用环境变量覆盖；正式发布时可去掉 os.environ 覆盖，只留常量。
-INVITE_DEADLINE = os.environ.get("SNAPTOOL_INVITE_DEADLINE", "20271129105959")
+def _default_invite_deadline() -> str:
+    """计算默认截止时间：当前时间 + 30 天（北京时间）"""
+    # 获取当前 UTC 时间
+    now_utc = datetime.utcnow()
+    # 转换为北京时间（UTC+8）
+    now_beijing = now_utc + timedelta(hours=8)
+    # 取整到当天 00:00:00，然后加 30 天
+    deadline_beijing = now_beijing.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=30)
+    return deadline_beijing.strftime("%Y%m%d%H%M%S")
+
+INVITE_DEADLINE = os.environ.get("SNAPTOOL_INVITE_DEADLINE", _default_invite_deadline())
 if not re.fullmatch(r"\d{14}", INVITE_DEADLINE or ""):
-    INVITE_DEADLINE = "20271129105959"
+    INVITE_DEADLINE = _default_invite_deadline()
 
 # 未授权时每天可免费使用高级功能的次数（全局共享，跨日清零）。
 # 调试期可用环境变量覆盖；后期改成常量即可。

@@ -5,8 +5,8 @@
 功能与命令行 license_tool.py 一致：
   1. 显示本机机器码（让用户发给你）；
   2. 按用户机器码生成永久激活码（一机一码）；
-  3. 生成邀请码（默认截止 2027-11-29 10:59:59，
-     输入框留空用默认，也可填 YYYYMMDDHHMMSS 覆盖）；
+  3. 生成邀请码（默认截止为当前时间30天后，
+     用日期时间选择器 + 快捷按钮，另留高级手输 14 位覆盖）；
   4. 校验任意 ST- 开头的码（签名 + 到期）。
 
 调试自检：LicenseTool.exe --smoke
@@ -14,14 +14,17 @@
 """
 from __future__ import annotations
 
+import calendar
 import os
+import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QDateTime, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QDateTimeEdit,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -49,6 +52,35 @@ def _fmt_deadline(deadline: str) -> str:
             f"{deadline[8:10]}:{deadline[10:12]}:{deadline[12:14]}")
 
 
+def _deadline_to_qdt(deadline: str) -> QDateTime:
+    """把 14 位截止时间转成 QDateTime，非法值退回默认截止时间。"""
+    qdt = QDateTime.fromString(deadline, "yyyyMMddHHmmss")
+    if not qdt.isValid():
+        qdt = QDateTime.fromString(INVITE_DEADLINE, "yyyyMMddHHmmss")
+    return qdt
+
+
+def _shift_months(dt: datetime, months: int) -> datetime:
+    """按月平移日期，溢出日期夹到目标月最后一天（如 1-31 + 1 月 → 2-28/29）。"""
+    total = dt.year * 12 + (dt.month - 1) + months
+    year, month0 = divmod(total, 12)
+    month = month0 + 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return dt.replace(year=year, month=month, day=day)
+
+
+def _days_text(deadline: str) -> str:
+    """人类可读的剩余天数；已过期显示“已过期 X 天”。"""
+    try:
+        dt = datetime.strptime(deadline, "%Y%m%d%H%M%S")
+    except ValueError:
+        return "日期无效"
+    delta = (dt - datetime.now()).total_seconds()
+    if delta >= 0:
+        return f"距今约 {int(delta // 86400)} 天"
+    return f"已过期 {int(-delta // 86400) + 1} 天"
+
+
 class IssueTool(QWidget):
     """签发工具主窗口：四个分区，互不影响。"""
 
@@ -69,6 +101,11 @@ class IssueTool(QWidget):
             "QLineEdit:focus { border-color:#0a84ff; }"
             "QLineEdit[readOnly=\"true\"] { background:#f2f3f5;"
             " color:#1c1c1e; }"
+            "QDateTimeEdit { background:#ffffff; border:1px solid #d6d9de;"
+            " border-radius:6px; padding:6px 8px;"
+            " font-family:Consolas,monospace; font-size:12.5px; color:#1c1c1e; }"
+            "QDateTimeEdit:focus { border-color:#0a84ff; }"
+            "QPushButton#preset { padding:4px 9px; font-size:11.5px; }"
             "QPushButton { background:#ffffff; border:1px solid #d6d9de;"
             " border-radius:6px; padding:6px 14px; }"
             "QPushButton:hover { background:#eef4ff; border-color:#9dc2ff; }"
@@ -140,26 +177,64 @@ class IssueTool(QWidget):
         g3 = QGridLayout(gb3)
         g3.setContentsMargins(14, 10, 14, 10)
         g3.setHorizontalSpacing(10)
-        self._inv_in = QLineEdit()
-        self._inv_in.setPlaceholderText(
-            f"截止时间 YYYYMMDDHHMMSS，留空 = 默认 {_fmt_deadline(INVITE_DEADLINE)}")
-        self._inv_in.returnPressed.connect(self._gen_invite)
+        g3.setVerticalSpacing(7)
+
+        # 第一行：日期时间选择器（主输入）
+        self._inv_date = QDateTimeEdit(_deadline_to_qdt(INVITE_DEADLINE))
+        self._inv_date.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self._inv_date.setCalendarPopup(True)
         b_inv = QPushButton("生成邀请码")
         b_inv.setObjectName("primary")
         b_inv.clicked.connect(self._gen_invite)
-        g3.addWidget(self._inv_in, 0, 0, 1, 3)
+        g3.addWidget(self._inv_date, 0, 0, 1, 3)
         g3.addWidget(b_inv, 0, 3)
+
+        # 第二行：快捷预设
+        presets = QHBoxLayout()
+        presets.setSpacing(6)
+        for label, fn in (
+            ("恢复默认", lambda: self._set_invite_date(
+                _deadline_to_qdt(INVITE_DEADLINE))),
+            ("+1 年", lambda: self._set_invite_offset(years=1)),
+            ("+6 个月", lambda: self._set_invite_offset(months=6)),
+            ("+30 天", lambda: self._set_invite_offset(days=30)),
+        ):
+            pb = QPushButton(label)
+            pb.setObjectName("preset")
+            pb.clicked.connect(fn)
+            presets.addWidget(pb)
+        presets.addStretch(1)
+        g3.addLayout(presets, 1, 0, 1, 4)
+
+        # 第三行：高级手输（填了就优先于选择器）
+        self._inv_manual = QLineEdit()
+        self._inv_manual.setPlaceholderText(
+            "高级：直接填 14 位 YYYYMMDDHHMMSS，留空则用上方日期")
+        self._inv_manual.returnPressed.connect(self._gen_invite)
+        b_clear_manual = QPushButton("清空")
+        b_clear_manual.setObjectName("preset")
+        b_clear_manual.clicked.connect(lambda: self._inv_manual.clear())
+        g3.addWidget(self._inv_manual, 2, 0, 1, 3)
+        g3.addWidget(b_clear_manual, 2, 3)
+
+        # 第四行：生成的邀请码
         self._inv_out = QLineEdit()
         self._inv_out.setReadOnly(True)
         self._inv_out.setPlaceholderText("生成的邀请码会显示在这里")
         b_copy_i = QPushButton("复制")
         b_copy_i.clicked.connect(lambda: self._copy(self._inv_out.text(), b_copy_i))
-        g3.addWidget(self._inv_out, 1, 0, 1, 3)
-        g3.addWidget(b_copy_i, 1, 3)
+        g3.addWidget(self._inv_out, 3, 0, 1, 3)
+        g3.addWidget(b_copy_i, 3, 3)
+
+        # 第五行：实时提示（有效期 + 剩余天数 / 已过期警告）
         self._inv_msg = QLabel("")
         self._inv_msg.setObjectName("hint")
         self._inv_msg.setWordWrap(True)
-        g3.addWidget(self._inv_msg, 2, 0, 1, 4)
+        g3.addWidget(self._inv_msg, 4, 0, 1, 4)
+
+        self._inv_date.dateTimeChanged.connect(self._update_inv_hint)
+        self._inv_manual.textChanged.connect(self._update_inv_hint)
+        self._update_inv_hint()
         root.addWidget(gb3)
 
         # ---- 4. 校验 ----
@@ -215,23 +290,77 @@ class IssueTool(QWidget):
         self._act_msg.setStyleSheet("")
         self._act_in.setFocus()
 
+    def _set_invite_date(self, qdt: QDateTime) -> None:
+        """快捷按钮：设定选择器日期并清空高级手输，避免两种输入打架。"""
+        self._inv_manual.clear()
+        self._inv_date.setDateTime(qdt)
+
+    def _set_invite_offset(self, *, years: int = 0, months: int = 0,
+                           days: int = 0) -> None:
+        """快捷按钮：以当前时间为基准平移年 / 月 / 天。"""
+        now = datetime.now()
+        dt = _shift_months(now, years * 12) if years else now
+        if months:
+            dt = _shift_months(dt, months)
+        if days:
+            dt = dt + timedelta(days=days)
+        self._set_invite_date(QDateTime(
+            dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
+
+    def _inv_deadline(self) -> tuple[str, str]:
+        """返回 (14 位截止时间, 错误信息)；手输优先，留空用选择器。"""
+        manual = self._inv_manual.text().strip()
+        if manual:
+            if not re.fullmatch(r"\d{14}", manual):
+                return "", "高级手输格式不对：应为 14 位 YYYYMMDDHHMMSS，或清空后用上方日期。"
+            try:
+                datetime.strptime(manual, "%Y%m%d%H%M%S")
+            except ValueError:
+                return "", "高级手输日期无效：请检查年月日时分秒是否真实存在。"
+            return manual, ""
+        return self._inv_date.dateTime().toString("yyyyMMddHHmmss"), ""
+
+    def _update_inv_hint(self) -> None:
+        """实时提示有效期与剩余天数；过期用红字但仍允许生成。"""
+        if not hasattr(self, "_inv_msg"):
+            return
+        deadline, err = self._inv_deadline()
+        if err:
+            self._inv_msg.setText(err)
+            self._inv_msg.setObjectName("bad")
+        else:
+            src = "上方手输" if self._inv_manual.text().strip() else "选择器"
+            self._inv_msg.setText(
+                f"有效期至 {_fmt_deadline(deadline)}（{_days_text(deadline)}）"
+                f" · 来源：{src}")
+            self._inv_msg.setObjectName(
+                "bad" if _deadline_passed(deadline) else "hint")
+        self._inv_msg.setStyleSheet("")
+
     def _gen_invite(self) -> None:
-        deadline = self._inv_in.text().strip() or INVITE_DEADLINE
+        deadline, err = self._inv_deadline()
+        if err:
+            self._inv_out.clear()
+            self._inv_msg.setText(err)
+            self._inv_msg.setObjectName("bad")
+            self._inv_msg.setStyleSheet("")
+            return
         code = make_invite_code(deadline)
         if not code:
             self._inv_out.clear()
-            self._inv_msg.setText("截止时间格式不对：应为 YYYYMMDDHHMMSS。")
+            self._inv_msg.setText("截止时间无效：请检查日期是否正确。")
             self._inv_msg.setObjectName("bad")
             self._inv_msg.setStyleSheet("")
             return
         self._inv_out.setText(code)
+        expired = _deadline_passed(deadline)
+        prefix = (f"有效期至 {_fmt_deadline(deadline)}（{_days_text(deadline)}）"
+                  + ("；已过期，可用于调试。" if expired else "。"))
         if put_text(code):
-            self._inv_msg.setText(
-                f"有效期至 {_fmt_deadline(deadline)}，已复制到剪贴板。")
+            self._inv_msg.setText(prefix + " 已复制到剪贴板。")
         else:
-            self._inv_msg.setText(
-                f"有效期至 {_fmt_deadline(deadline)}；自动复制失败，请手动复制。")
-        self._inv_msg.setObjectName("result")
+            self._inv_msg.setText(prefix + " 自动复制失败，请手动复制。")
+        self._inv_msg.setObjectName("bad" if expired else "result")
         self._inv_msg.setStyleSheet("")
 
     def _verify(self) -> None:

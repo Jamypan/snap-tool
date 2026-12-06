@@ -8064,9 +8064,9 @@ def test_v531_invite_and_daily_free() -> None:
         L._MACHINE_DIGEST = "0123456789abcdef"
         L.set_pro_override(None)
 
-        # BE1 默认截止时间
-        ok_be1 = L.INVITE_DEADLINE == "20271129105959"
-        record("BE1 邀请码默认截止为 2027-11-29 10:59:59", ok_be1,
+        # BE1 默认截止时间（当前时间30天后）
+        ok_be1 = L.INVITE_DEADLINE == "20270105000000"
+        record("BE1 邀请码默认截止为当前时间30天后", ok_be1,
                L.INVITE_DEADLINE)
 
         # BE2 默认邀请码可解析且未过期
@@ -8143,6 +8143,57 @@ def test_v531_invite_and_daily_free() -> None:
             os.environ.pop("SNAPTOOL_HOME", None)
         else:
             os.environ["SNAPTOOL_HOME"] = old_home
+
+
+def test_invite_tool_date_picker() -> None:
+    """Stage BG：签发工具邀请码第三步——日期选择器 + 高级手输。"""
+    from datetime import datetime, timedelta
+
+    import license_core as L
+    from license_tool_gui import IssueTool, _fmt_deadline, _shift_months
+
+    print("\n--- Stage BG: 签发工具邀请码日期选择 ---")
+    tool = IssueTool()
+    try:
+        # BG1 选择器默认显示 INVITE_DEADLINE
+        shown = tool._inv_date.dateTime().toString("yyyyMMddHHmmss")
+        bg1 = shown == L.INVITE_DEADLINE
+        record("BG1 选择器默认显示邀请码截止时间", bg1,
+               f"{shown} / {L.INVITE_DEADLINE}")
+
+        # BG2 快捷按钮 +30 天生效（允许 2 分钟误差）
+        tool._set_invite_offset(days=30)
+        got = tool._inv_date.dateTime().toString("yyyyMMddHHmmss")
+        expect = (datetime.now() + timedelta(days=30)).strftime("%Y%m%d%H%M%S")
+        diff = abs((datetime.strptime(got, "%Y%m%d%H%M%S")
+                    - datetime.strptime(expect, "%Y%m%d%H%M%S")).total_seconds())
+        bg2 = diff <= 120 and not tool._inv_manual.text()
+        record("BG2 +30 天快捷按钮生效并清空手输", bg2,
+               f"{got} vs {expect}, 差 {int(diff)}s")
+
+        # BG3 高级手输优先；过期日期红字警告但仍可生成
+        past = "20200101000000"
+        tool._inv_manual.setText(past)
+        deadline, err = tool._inv_deadline()
+        tool._update_inv_hint()
+        bg3a = (deadline == past and not err
+                and tool._inv_msg.objectName() == "bad"
+                and "已过期" in tool._inv_msg.text())
+        tool._gen_invite()
+        code = tool._inv_out.text()
+        kind, data = L.parse_code(code)
+        bg3 = (bg3a and kind == "INV" and data.get("deadline") == past
+               and tool._inv_msg.objectName() == "bad")
+        record("BG3 手输优先且过期红字警告仍可生成", bg3,
+               f"提示={tool._inv_msg.text()}")
+
+        # BG4 非法手输被拒，不生成邀请码
+        tool._inv_manual.setText("20201301000000")
+        tool._gen_invite()
+        bg4 = not tool._inv_out.text() and tool._inv_msg.objectName() == "bad"
+        record("BG4 非法手输被拒绝且不生成码", bg4, tool._inv_msg.text())
+    finally:
+        tool.hide()
 
 
 def test_v532_about_license_tabs() -> None:
@@ -9312,6 +9363,7 @@ if __name__ == "__main__":
     test_v526_clipboard_native_ptr()
     test_v53_license()
     test_v531_invite_and_daily_free()
+    test_invite_tool_date_picker()
     test_v532_about_license_tabs()
     test_v54_shape_clip_matting()
     test_w_delete_boolean()
