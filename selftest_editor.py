@@ -7422,7 +7422,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.3", APP_VERSION == "VA54.3", APP_VERSION)
+    record("AV1 版本号常量为 VA54.4", APP_VERSION == "VA54.4", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8064,10 +8064,14 @@ def test_v531_invite_and_daily_free() -> None:
         L._MACHINE_DIGEST = "0123456789abcdef"
         L.set_pro_override(None)
 
-        # BE1 默认截止时间（当前时间30天后）
-        ok_be1 = L.INVITE_DEADLINE == "20270105000000"
+        # BE1 默认截止时间（当前时间30天后，动态计算，不写死日期）
+        from datetime import datetime as _dt, timedelta as _td
+        _now_bj = _dt.utcnow() + _td(hours=8)
+        _expect = (_now_bj.replace(hour=0, minute=0, second=0, microsecond=0)
+                   + _td(days=30)).strftime("%Y%m%d%H%M%S")
+        ok_be1 = L.INVITE_DEADLINE == _expect
         record("BE1 邀请码默认截止为当前时间30天后", ok_be1,
-               L.INVITE_DEADLINE)
+               f"{L.INVITE_DEADLINE} vs {_expect}")
 
         # BE2 默认邀请码可解析且未过期
         code = L.make_invite_code()
@@ -8143,6 +8147,102 @@ def test_v531_invite_and_daily_free() -> None:
             os.environ.pop("SNAPTOOL_HOME", None)
         else:
             os.environ["SNAPTOOL_HOME"] = old_home
+
+
+def test_machine_code_stability() -> None:
+    """Stage BH：机器码不随外接盘插拔漂移（V53.1 修复）。"""
+    import hashlib
+    import tempfile
+
+    import license_core as L
+
+    print("\n--- Stage BH: 机器码稳定性（插拔外接盘不漂移）---")
+
+    old_ids = L._hardware_ids
+    old_digests = L._MACHINE_DIGESTS
+    old_digest = L._MACHINE_DIGEST
+    L._MACHINE_DIGEST = None
+    board = "/6NS3062/CN1296358Q00BB/"
+    usb_serial = "201703310007F"
+    ssd_serial = "S41NNW0K816378H"
+    try:
+        def fake(board_value: str, disks: list[str]) -> dict:
+            return {
+                "board": board_value,
+                "uuid": "4C4C4544-0048-3410-8048-B6C04F4B4E31",
+                "cpuid": "BFEBFBFF000906EA",
+                "guid": "5f2e3a1c-1234-4abc-9def-0123456789ab",
+                "disks": list(disks),
+            }
+
+        # 插着外接盘：旧版取 First 1 会拿到 USB 盘；拔掉后拿到内置 SSD
+        with_usb = fake(board, [usb_serial, ssd_serial])
+        without_usb = fake(board, [ssd_serial])
+
+        L._hardware_ids = lambda: with_usb
+        L._MACHINE_DIGESTS = None
+        m_usb = L.machine_digest()
+
+        L._hardware_ids = lambda: without_usb
+        L._MACHINE_DIGESTS = None
+        m_ssd = L.machine_digest()
+
+        ok_bh1 = m_usb == m_ssd and bool(m_usb)
+        record("BH1 插拔外接盘后主机器码不变", ok_bh1, f"{m_usb} / {m_ssd}")
+
+        # BH2 旧算法（主板 + 第一块盘）算出的两个码都必须在候选里
+        def dg(s: str) -> str:
+            return hashlib.sha256(s.encode()).hexdigest()[:16]
+
+        old_usb = dg(f"B={board};D={usb_serial}")
+        old_ssd = dg(f"B={board};D={ssd_serial}")
+        L._hardware_ids = lambda: with_usb
+        L._MACHINE_DIGESTS = None
+        cands = L.machine_digests()
+        ok_bh2 = old_usb in cands and old_ssd in cands
+        record("BH2 旧算法码仍在候选列表（老用户不失效）", ok_bh2,
+               f"{len(cands)} 个候选")
+
+        # BH3 主板序列号是 OEM 占位值时，主码仍稳定且非空
+        L._hardware_ids = lambda: fake("To be filled by O.E.M.", [usb_serial, ssd_serial])
+        L._MACHINE_DIGESTS = None
+        m_bad_1 = L.machine_digest()
+        L._hardware_ids = lambda: fake("To be filled by O.E.M.", [ssd_serial])
+        L._MACHINE_DIGESTS = None
+        m_bad_2 = L.machine_digest()
+        ok_bh3 = m_bad_1 == m_bad_2 and bool(m_bad_1)
+        record("BH3 主板序列号无效时主码仍稳定", ok_bh3, f"{m_bad_1} / {m_bad_2}")
+
+        # BH4 machine_matches 接受任一候选、拒绝无关摘要
+        L._hardware_ids = lambda: with_usb
+        L._MACHINE_DIGESTS = None
+        ok_bh4 = (L.machine_matches(old_ssd)
+                  and not L.machine_matches("0123456789abcdef"))
+        record("BH4 machine_matches 接受候选、拒绝无关码", ok_bh4, old_ssd)
+
+        # BH5 已激活时展示码沿用 license.dat 里的绑定码
+        old_home = os.environ.get("SNAPTOOL_HOME")
+        td = tempfile.mkdtemp()
+        os.environ["SNAPTOOL_HOME"] = td
+        try:
+            L._hardware_ids = lambda: with_usb
+            L._MACHINE_DIGESTS = None
+            L.save_license({
+                "v": L.LICENSE_VERSION, "type": "PERM", "machine": old_ssd,
+                "time": "2026-12-07 00:00:00", "source": "code",
+            })
+            shown = L.display_machine_code().replace("-", "").lower()
+            ok_bh5 = shown == old_ssd
+            record("BH5 已激活时展示码沿用绑定码", ok_bh5, shown)
+        finally:
+            if old_home is None:
+                os.environ.pop("SNAPTOOL_HOME", None)
+            else:
+                os.environ["SNAPTOOL_HOME"] = old_home
+    finally:
+        L._hardware_ids = old_ids
+        L._MACHINE_DIGESTS = old_digests
+        L._MACHINE_DIGEST = old_digest
 
 
 def test_invite_tool_date_picker() -> None:
@@ -8689,7 +8789,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.3", APP_VERSION == "VA54.3", APP_VERSION)
+    record("V13 版本号为 VA54.4", APP_VERSION == "VA54.4", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -9364,6 +9464,7 @@ if __name__ == "__main__":
     test_v53_license()
     test_v531_invite_and_daily_free()
     test_invite_tool_date_picker()
+    test_machine_code_stability()
     test_v532_about_license_tabs()
     test_v54_shape_clip_matting()
     test_w_delete_boolean()
