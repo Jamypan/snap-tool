@@ -77,38 +77,90 @@ def license_path() -> Path:
 
 
 # ---------------------------------------------------------------- 机器码
-def _hardware_raw() -> str:
-    """读取主板序列号 + 系统盘序列号；失败时逐项降级，不抛异常。"""
-    parts: list[str] = []
+# 三条原则（V53.1 修复机器码漂移）：
+#   1. 只用「插拔外设不会变」的标识：主板序列号 / SMBIOS UUID / CPU ID /
+#      注册表 MachineGuid；
+#   2. 磁盘不许再取「第一块」——旧版就是栽在这里：只要插着 U 盘或移动硬盘，
+#      Win32_DiskDrive 的第一块盘就变成外接盘，拔掉后机器码立刻改变；
+#   3. 保留多组候选摘要，兼容旧算法算出的机器码，已激活用户不会失效。
+
+def _ps(cmd: str, timeout: int = 25) -> str:
+    """执行 PowerShell 并返回 stdout；任何异常都返回空串，不抛出。"""
     if sys.platform != "win32":
-        return "NONWIN-MACHINE"
-    ps = (
-        "$b=(Get-CimInstance Win32_BaseBoard).SerialNumber; "
-        "$d=(Get-CimInstance Win32_DiskDrive | Select-Object -First 1).SerialNumber; "
-        "Write-Output (\"B=\" + $b + \";D=\" + $d)"
-    )
+        return ""
     try:
         startup = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
         startup.wShowWindow = 0
         cp = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-            capture_output=True, text=True, timeout=20, startupinfo=startup,
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            capture_output=True, text=True, timeout=timeout, startupinfo=startup,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        out = (cp.stdout or "").strip()
-        if out:
-            parts.append(out)
+        return (cp.stdout or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# 组装机 / 虚拟机常见的占位值：出现即视为「没有真实序列号」，不参与机器码
+_INVALID_HW = {
+    "", "0", "none", "null", "n/a", "na", "unknown", "not specified",
+    "not applicable", "default string", "to be filled by o.e.m.",
+    "to be filled by oem", "system serial number", "system manufacturer",
+    "ffffffff-ffff-ffff-ffff-ffffffffffff",
+    "00000000-0000-0000-0000-000000000000",
+    "03000200-0400-0500-0006-000700080009",  # 大量 OEM 机器共用的 UUID
+}
+
+
+def _valid_hw(value: str) -> bool:
+    s = (value or "").strip()
+    return len(s) >= 4 and s.lower() not in _INVALID_HW
+
+
+def _hardware_ids() -> dict:
+    """采集硬件标识（只读、不联网）。磁盘返回全部，绝不取第一块。"""
+    ids = {"board": "", "uuid": "", "cpuid": "", "guid": "", "disks": []}
+    if sys.platform != "win32":
+        return ids
+    ps = (
+        "$b=(Get-CimInstance Win32_BaseBoard).SerialNumber; "
+        "Write-Output ('B=' + $b); "
+        "$u=(Get-CimInstance Win32_ComputerSystemProduct).UUID; "
+        "Write-Output ('U=' + $u); "
+        "$c=(Get-CimInstance Win32_Processor | Select-Object -First 1).ProcessorId; "
+        "Write-Output ('C=' + $c); "
+        "Get-CimInstance Win32_DiskDrive | ForEach-Object "
+        "{ Write-Output ('D=' + $_.SerialNumber) }"
+    )
+    for line in (_ps(ps) or "").splitlines():
+        line = line.strip()
+        if len(line) < 3 or line[1] != "=":
+            continue
+        tag, val = line[0], line[2:].strip()
+        if tag == "B":
+            ids["board"] = val
+        elif tag == "U":
+            ids["uuid"] = val
+        elif tag == "C":
+            ids["cpuid"] = val
+        elif tag == "D" and val and val not in ids["disks"]:
+            ids["disks"].append(val)
+    # MachineGuid：系统安装时生成，日常运行绝对不变，只有重装系统才会变
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
+        ) as key:
+            ids["guid"] = str(winreg.QueryValueEx(key, "MachineGuid")[0]).strip()
     except Exception:  # noqa: BLE001
         pass
-    if not parts:
-        # 兜底：机器名 + 用户名，保证同一台机器稳定
-        parts.append("FALLBACK=" + os.environ.get("COMPUTERNAME", "")
-                     + ":" + os.environ.get("USERNAME", ""))
-    return "|".join(parts)
+    return ids
 
 
-_MACHINE_DIGEST: str | None = None
+_MACHINE_DIGESTS: list[str] | None = None
+_MACHINE_DIGEST: str | None = None  # 自测注入：非 None 时作为唯一候选
 _PRO_OVERRIDE: bool | None = None  # 仅自测注入用；None 表示按真实授权判断
 
 
@@ -118,19 +170,88 @@ def set_pro_override(value: bool | None) -> None:
     _PRO_OVERRIDE = value
 
 
+def _digest16(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def machine_digests() -> list[str]:
+    """本机全部可接受的机器摘要，第 0 项为展示 / 签发用主码。
+
+    主码只用主板 + SMBIOS UUID + CPU，三者都不受插拔外设影响；
+    其余候选用于单项兜底与旧算法兼容（旧算法 = 主板 + 第一块磁盘，
+    第一块盘可能是外接盘，所以这里对每块盘各生成一个候选）。
+    """
+    global _MACHINE_DIGESTS
+    if _MACHINE_DIGEST is not None:  # 自测注入优先
+        return [_MACHINE_DIGEST]
+    if _MACHINE_DIGESTS is not None:
+        return _MACHINE_DIGESTS
+
+    ids = _hardware_ids()
+    board, uuid = ids["board"], ids["uuid"]
+    cpuid, guid = ids["cpuid"], ids["guid"]
+
+    raws: list[str] = []
+    combo: list[str] = []
+    if _valid_hw(board):
+        combo.append("B=" + board)
+    if _valid_hw(uuid):
+        combo.append("U=" + uuid)
+    if _valid_hw(cpuid):
+        combo.append("C=" + cpuid)
+    if combo:
+        raws.append(";".join(combo))
+    if _valid_hw(board):
+        raws.append("B=" + board)
+    if _valid_hw(uuid):
+        raws.append("U=" + uuid)
+    if _valid_hw(guid):
+        raws.append("G=" + guid)
+    if _valid_hw(cpuid):
+        raws.append("C=" + cpuid)
+    # 旧算法兼容：主板原始值 + 每一块磁盘（旧版取 First 1，会随插拔漂移）
+    for disk in ids["disks"]:
+        raws.append("B=" + board + ";D=" + disk)
+    raws.append("FALLBACK=" + os.environ.get("COMPUTERNAME", "")
+                + ":" + os.environ.get("USERNAME", ""))
+
+    out: list[str] = []
+    for raw in raws:
+        d = _digest16(raw)
+        if d not in out:
+            out.append(d)
+    _MACHINE_DIGESTS = out or ["0000000000000000"]
+    return _MACHINE_DIGESTS
+
+
 def machine_digest() -> str:
-    """机器码的 16 位十六进制摘要（用于绑定与验签）。硬件只采集一次。"""
-    global _MACHINE_DIGEST
-    if _MACHINE_DIGEST is None:
-        _MACHINE_DIGEST = hashlib.sha256(
-            _hardware_raw().encode("utf-8")).hexdigest()[:16]
-    return _MACHINE_DIGEST
+    """展示与签发用的主摘要（候选列表第 0 项，硬件只采集一次）。"""
+    return machine_digests()[0]
+
+
+def machine_matches(digest: str) -> bool:
+    """给定摘要是否属于本机（任一候选命中即算）。"""
+    return (digest or "").strip().lower() in machine_digests()
 
 
 def machine_code() -> str:
     """展示给用户的机器码：XXXX-XXXX-XXXX-XXXX。"""
     d = machine_digest()
     return "-".join(d[i:i + 4].upper() for i in range(0, 16, 4))
+
+
+def display_machine_code() -> str:
+    """界面上展示的机器码：已激活时沿用 license.dat 里绑定的码。
+
+    这样把机器码算法修正后（主码从旧算法漂移过来的用户），界面上不会
+    突然出现一个「从没见过的新码」，用户看到的仍是当初激活用的那个。
+    """
+    data = load_license()
+    if data and data.get("type") == "PERM":
+        m = str(data.get("machine") or "").strip().lower()
+        if len(m) == 16 and machine_matches(m):
+            return "-".join(m[i:i + 4].upper() for i in range(0, 16, 4))
+    return machine_code()
 
 
 def normalize_machine_code(text: str) -> str:
@@ -238,7 +359,7 @@ def is_pro() -> bool:
     data = load_license()
     if not data or data.get("type") != "PERM":
         return False
-    return str(data.get("machine")) == machine_digest()
+    return machine_matches(str(data.get("machine")))
 
 
 def license_status() -> str:
@@ -252,7 +373,7 @@ def activate(code: str) -> tuple[bool, str]:
     """输入激活码或邀请码；成功写入 license.dat 并返回 (成功, 说明键)。"""
     kind, data = parse_code(code)
     if kind == "PERM":
-        if data["machine"] != machine_digest():
+        if not machine_matches(data["machine"]):
             return False, "machine_mismatch"
         ok = save_license({
             "v": LICENSE_VERSION, "type": "PERM",
@@ -281,7 +402,7 @@ def import_license_file(path: str) -> tuple[bool, str]:
         core = "|".join(str(data.get(k, "")) for k in ("v", "type", "machine", "time", "source"))
         if not _verify(core, str(data.get("sig", ""))):
             return False, "invalid_code"
-        if data.get("type") != "PERM" or str(data.get("machine")) != machine_digest():
+        if data.get("type") != "PERM" or not machine_matches(str(data.get("machine"))):
             return False, "machine_mismatch"
         ok = save_license(data)
         return (True, "ok") if ok else (False, "save_failed")

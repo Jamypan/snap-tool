@@ -25,7 +25,7 @@ from i18n import LANG, t
 from clipboard_image import put_text
 from license_core import (
     CONTACT_EMAIL, activate, daily_free_left, import_license_file, is_pro,
-    machine_code,
+    display_machine_code,
 )
 
 PRO_FEATURES = (
@@ -72,7 +72,7 @@ def contact_mailto(code: str | None = None) -> str:
     「鎺堟潗鍜ㄨ」这类乱码。这里改用 GBK 编码后再百分号化，与这类
     客户端的解码方式一致。机器码是 ASCII，两种编码下都不受影响。
     """
-    code = machine_code() if code is None else code
+    code = display_machine_code() if code is None else code
     subject = quote("SnapTool 授权咨询".encode("gbk"))
     body = quote(
         f"机器码：{code}\n\n请保留机器码，作者据此为你生成激活码。".encode("gbk"))
@@ -96,8 +96,8 @@ class LicensePanel(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         """真正显示时才采集机器码（构造/自测阶段不碰硬件）。"""
         super().showEvent(event)
-        self._code.setText(machine_code())
-        self._bound.setText(t("绑定机器码：{code}", code=machine_code()))
+        self._code.setText(display_machine_code())
+        self._bound.setText(t("绑定机器码：{code}", code=display_machine_code()))
         self._refresh_state()
 
     def _build_ui(self) -> None:
@@ -256,7 +256,7 @@ class LicensePanel(QWidget):
         self._refresh_state()
 
     def _copy_machine(self) -> None:
-        code = machine_code()
+        code = display_machine_code()
         self._code.setText(code)
         if put_text(code):
             self._result.setStyleSheet("color:#237a3b;")
