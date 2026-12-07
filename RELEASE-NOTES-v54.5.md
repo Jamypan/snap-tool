@@ -56,8 +56,8 @@ GitHub：直接下载本页附件 `SnapTool-win-x64-VA54.5.zip`，解压后双�
 Gitee 分卷（两个都要下，放同一文件夹，7-Zip 右键点 `.001` 解压）：
 https://gitee.com/jamypan/snap-tool/releases/tag/v54.5
 
-夸克网盘：
-https://pan.quark.cn/s/344d387c7ef4
+夸克网盘（单个 zip，无需 7-Zip）：
+https://pan.quark.cn/s/1c0340c7efc1
 
 > ⚠️ 页面底部的 `Source code (zip / tar.gz)` 是**源代码**，不含 `SnapTool.exe`，无法直接运行。请下载上面的 `SnapTool-win-x64-VA54.5.zip`。
 
@@ -124,7 +124,7 @@ Unlocks: scrolling capture, OCR, rotate/flip, endpoint arrows, transparent colou
 Download `SnapTool-win-x64-VA54.5.zip` from the assets below, extract it, then run `SnapTool.exe`.
 
 Gitee split volumes: https://gitee.com/jamypan/snap-tool/releases/tag/v54.5
-Quark drive (China): https://pan.quark.cn/s/344d387c7ef4
+Quark drive (China, single zip, no 7-Zip needed): https://pan.quark.cn/s/1c0340c7efc1
 
 > ⚠️ The `Source code (zip / tar.gz)` links at the bottom are **source code** and do not contain `SnapTool.exe`. Download `SnapTool-win-x64-VA54.5.zip` instead.
 

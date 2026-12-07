@@ -78,11 +78,11 @@ ST-INV.20270105000000-4f3821b8f66c83b2
 
 https://github.com/Jamypan/snap-tool/releases/tag/v54.5
 
-**方式三：夸克网盘**
+**方式三：夸克网盘（单个 zip，无需 7-Zip）**
 
-https://pan.quark.cn/s/344d387c7ef4
+https://pan.quark.cn/s/1c0340c7efc1
 
-（如提示需要登录夸克账号，请改用上面两种方式）
+下载后解压，双击 `SnapTool.exe` 即可。如提示需要登录夸克账号，请改用上面两种方式。
 
 ---
 
