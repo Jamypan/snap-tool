@@ -2459,5 +2459,36 @@ _ROWS.update({
         "{n} geschlossene Formen ausgewählt",
         "{n} formas cerradas seleccionadas",
     ),
+    # ---- VA54.5 关于窗口「检查更新」（只打开下载页，不联网比对） ----
+    "检查更新": (
+        "检查更新",
+        "檢查更新",
+        "Check for Updates",
+        "アップデートを確認",
+        "업데이트 확인",
+        "Rechercher des mises à jour",
+        "Nach Updates suchen",
+        "Buscar actualizaciones",
+    ),
+    "打开下载页查看最新版本，无需登录": (
+        "打开下载页查看最新版本，无需登录",
+        "開啟下載頁查看最新版本，無需登入",
+        "Opens the download page for the latest version — no sign-in needed",
+        "ダウンロードページを開いて最新版を確認します（ログイン不要）",
+        "다운로드 페이지를 열어 최신 버전을 확인합니다(로그인 불필요)",
+        "Ouvre la page de téléchargement de la dernière version — sans connexion",
+        "Öffnet die Downloadseite mit der neuesten Version – ohne Anmeldung",
+        "Abre la página de descargas de la última versión, sin iniciar sesión",
+    ),
+    "无法自动打开浏览器，请手动访问：\n{url}": (
+        "无法自动打开浏览器，请手动访问：\n{url}",
+        "無法自動開啟瀏覽器，請手動前往：\n{url}",
+        "Could not open the browser. Please visit this address manually:\n{url}",
+        "ブラウザを自動で開けませんでした。次のアドレスを手動で開いてください：\n{url}",
+        "브라우저를 자동으로 열 수 없습니다. 다음 주소를 직접 방문하세요:\n{url}",
+        "Impossible d'ouvrir le navigateur. Ouvrez cette adresse manuellement :\n{url}",
+        "Der Browser konnte nicht geöffnet werden. Bitte diese Adresse manuell aufrufen:\n{url}",
+        "No se pudo abrir el navegador. Visite esta dirección manualmente:\n{url}",
+    ),
 })
 

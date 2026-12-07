@@ -66,7 +66,7 @@ from ui_theme import (
 # 常量保留简体中文：配置目录名、exe 名、自检与旧版脚本都依赖它，
 # 界面上显示的程序名统一用随语言变化的 app_name()。
 APP_NAME = "截屏助手"
-APP_VERSION = "VA54.4"       # 「关于」窗口显示的版本号；改版本只改这一处
+APP_VERSION = "VA54.5"       # 「关于」窗口显示的版本号；改版本只改这一处
 # 邮箱统一在 license_core 定义，lic_ui 与 snapui 共用（避免循环导入）。
 
 # 画笔平滑度档位显示文案（key 用中文原文，走 i18n 翻译）
@@ -322,6 +322,12 @@ class AboutDialog(QDialog):
             "QPushButton#aboutOk { background:#0a84ff; color:#fff; border:none;"
             " border-radius:6px; padding:7px 22px; }"
             "QPushButton#aboutOk:hover { background:#0969cc; }"
+            "QPushButton#aboutCheck { background:#f2f4f7; color:#22252a;"
+            " border:1px solid #dfe3e8; border-radius:6px; padding:6px 16px;"
+            " font-size:12px; font-weight:600; }"
+            "QPushButton#aboutCheck:hover { background:#e8ebf0;"
+            " border-color:#c9cfd8; }"
+            "QLabel#updateHint { font-size:11px; color:#8a8f98; }"
         )
 
         root = QVBoxLayout(self)
@@ -382,6 +388,20 @@ class AboutDialog(QDialog):
         self._text.setAlignment(Qt.AlignTop)
         body.addWidget(self._text, 1)
         il.addLayout(body)
+
+        # ---- 检查更新（VA54.5）：只打开下载页，不联网比对、不替换文件 ----
+        upd = QHBoxLayout()
+        upd.setSpacing(10)
+        self._check_btn = QPushButton(t("检查更新"))
+        self._check_btn.setObjectName("aboutCheck")
+        self._check_btn.setCursor(Qt.PointingHandCursor)
+        self._check_btn.clicked.connect(self.check_update)
+        upd.addWidget(self._check_btn, 0, Qt.AlignVCenter)
+        self._update_hint = QLabel(t("打开下载页查看最新版本，无需登录"))
+        self._update_hint.setObjectName("updateHint")
+        self._update_hint.setWordWrap(True)
+        upd.addWidget(self._update_hint, 1, Qt.AlignVCenter)
+        il.addLayout(upd)
         il.addStretch(1)
         self._tabs.addTab(info, t("软件信息"))
 
@@ -414,6 +434,24 @@ class AboutDialog(QDialog):
         """每次打开都重读授权状态与当日剩余免费次数。"""
         super().showEvent(event)
         self.refresh_license_state()
+
+    def check_update(self) -> None:
+        """打开下载页查看最新版本（VA54.5）。
+
+        只跳转浏览器，不联网比对版本号、不下载、不替换文件：发行包是 7z
+        分卷，渠道又不止一个，由用户在下载页自己挑更稳妥。浏览器打不开
+        时才弹提示，把地址显示出来让用户手动复制。
+        """
+        from PySide6.QtWidgets import QMessageBox
+
+        from update_check import download_page_url, open_download_page
+
+        if open_download_page():
+            return
+        QMessageBox.information(
+            self, t("检查更新"),
+            t("无法自动打开浏览器，请手动访问：\n{url}", url=download_page_url()),
+        )
 
     def select_info_tab(self) -> None:
         """「关于」入口默认落在软件信息页。"""
@@ -462,6 +500,8 @@ class AboutDialog(QDialog):
         self._tabs.setTabText(0, t("软件信息"))
         self._tabs.setTabText(1, t("授权与升级"))
         self._text.setText(about_html(name=app_name()))
+        self._check_btn.setText(t("检查更新"))
+        self._update_hint.setText(t("打开下载页查看最新版本，无需登录"))
         self._ok.setText(t("确定"))
         self._foot_note.setText(
             t("基础功能一直免费 · 永久授权 · 一机一码 · 本机重装不限次数"))

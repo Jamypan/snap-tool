@@ -7422,7 +7422,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.4", APP_VERSION == "VA54.4", APP_VERSION)
+    record("AV1 版本号常量为 VA54.5", APP_VERSION == "VA54.5", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8789,7 +8789,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.4", APP_VERSION == "VA54.4", APP_VERSION)
+    record("V13 版本号为 VA54.5", APP_VERSION == "VA54.5", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -9391,6 +9391,78 @@ def test_v543_save_and_transparency() -> None:
     record("V543b-5 PNG/JPEG 词条八语言齐全", not bad, f"缺失={bad}")
 
 
+def test_v545_check_update() -> None:
+    """Stage V545：「检查更新」只打开下载页，不联网比对、不替换文件。"""
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    import update_check as uc
+    from i18n import t
+    from i18n_data import _ROWS
+    from snapui import AboutDialog
+
+    print("\n--- Stage V545: 检查更新入口 ---")
+
+    # 1) 默认跳 Gitee 发行版页（国内能开），且两个入口都是列表页、不是具体文件
+    ok1 = (uc.DEFAULT_URL == uc.GITEE_RELEASES_URL
+           and uc.GITEE_RELEASES_URL == "https://gitee.com/jamypan/snap-tool/releases"
+           and uc.GITHUB_RELEASES_URL == "https://github.com/Jamypan/snap-tool/releases"
+           and "/releases/download/" not in uc.DEFAULT_URL
+           and "/releases/download/" not in uc.GITHUB_RELEASES_URL)
+    record("V545-1 默认下载页为 Gitee 发行版列表页", ok1, uc.DEFAULT_URL)
+
+    # 2) 未配置用默认值；settings.json 里配了合法 update_url 则优先
+    custom = "https://pan.quark.cn/s/abc123"
+    ok2a = uc.download_page_url({}) == uc.DEFAULT_URL
+    ok2b = uc.download_page_url({"update_url": custom}) == custom
+    record("V545-2 默认值 / 自定义 update_url 均生效", ok2a and ok2b,
+           f"默认={ok2a} 覆盖={ok2b}")
+
+    # 3) 非法地址一律回落，避免把用户带到非预期页面
+    bad_cfgs = [
+        {}, {"update_url": ""}, {"update_url": "   "},
+        {"update_url": "javascript:alert(1)"}, {"update_url": "ftp://x"},
+        {"update_url": 123}, {"update_url": None},
+    ]
+    ok3 = all(uc.download_page_url(c) == uc.DEFAULT_URL for c in bad_cfgs)
+    record("V545-3 非法 update_url 回落到默认页", ok3)
+
+    # 4) 关于窗口「软件信息」页有按钮和说明文字
+    dlg = AboutDialog()
+    btn = dlg.findChild(QPushButton, "aboutCheck")
+    hint = dlg.findChild(QLabel, "updateHint")
+    ok4 = (btn is not None and btn.text() == t("检查更新")
+           and hint is not None and hint.text() == t("打开下载页查看最新版本，无需登录"))
+    record("V545-4 关于窗口有「检查更新」按钮与提示", ok4,
+           f"按钮={btn.text() if btn else None}")
+
+    # 5) 点击后真的调用系统浏览器，且地址是默认下载页
+    calls: list[str] = []
+
+    class _FakeDesktop:
+        @staticmethod
+        def openUrl(url):  # noqa: N802
+            calls.append(url.toString())
+            return True
+
+    real = uc.QDesktopServices
+    uc.QDesktopServices = _FakeDesktop
+    try:
+        btn.click()
+    finally:
+        uc.QDesktopServices = real
+    ok5 = calls == [uc.DEFAULT_URL]
+    record("V545-5 点击后用系统浏览器打开下载页", ok5, str(calls))
+
+    # 6) 新增三条文案 8 语言齐全（占位符一致性由 Stage O 全量校验）
+    keys = ("检查更新", "打开下载页查看最新版本，无需登录",
+            "无法自动打开浏览器，请手动访问：\n{url}")
+    ok6 = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k]) for k in keys)
+    record("V545-6 检查更新文案八语言齐全", ok6)
+
+    dlg.hide()
+    dlg.deleteLater()
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -9470,6 +9542,7 @@ if __name__ == "__main__":
     test_w_delete_boolean()
     test_v543_contact_email()
     test_v543_save_and_transparency()
+    test_v545_check_update()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

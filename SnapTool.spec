@@ -51,6 +51,8 @@ hiddenimports += [
     'ui_theme', 'hotkeys',
     # v52.4 原生选择文件夹 / v52.5 录屏光标叠加（延迟导入，显式列出防漏收）
     'folder_picker', 'cursor_overlay',
+    # VA54.5 检查更新（snapui.check_update 里函数内导入，显式列出防漏收）
+    'update_check',
     # v52.6 剪贴板写图（snap.py / pinwindow.py 顶层导入，显式列出防漏收）
     'clipboard_image',
     'license_core', 'lic_ui', 'lic_gate', 'license_tool',
