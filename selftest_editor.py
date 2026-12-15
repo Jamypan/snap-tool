@@ -7422,7 +7422,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.5", APP_VERSION == "VA54.5", APP_VERSION)
+    record("AV1 版本号常量为 VA54.9", APP_VERSION == "VA54.9", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8789,7 +8789,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.5", APP_VERSION == "VA54.5", APP_VERSION)
+    record("V13 版本号为 VA54.9", APP_VERSION == "VA54.9", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -8987,6 +8987,7 @@ def test_v54_shape_clip_matting() -> None:
     record("V20 AI 引擎笔刷即时改选区（加选/减选）",
            eng_ok and add_now and rm_now,
            f"引擎={m4._matte_engine} 加选={add_now} 减选={rm_now}")
+
 
 
 def test_w_delete_boolean() -> None:
@@ -9463,6 +9464,345 @@ def test_v545_check_update() -> None:
     dlg.deleteLater()
 
 
+def test_v548_outline_guided_matting() -> None:
+    """V548：描轮廓辅助识别——描一圈主体轮廓，AI/GrabCut 都算取贴合更紧者。"""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QPointF, Qt, QEvent
+    from PySide6.QtGui import QImage, QMouseEvent
+    from snap_editor import Canvas
+    from snapeditor import StylePanel
+    import matting
+    from i18n import t
+    from i18n_data import _ROWS
+
+    def make_canvas(sz=300):
+        c = Canvas(QImage(sz, sz, QImage.Format_ARGB32), [])
+        c.base.fill(0xff303030)
+        arr = np.frombuffer(c.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+        a = sz // 3
+        arr[a:2 * a, a:2 * a, :3] = (245, 245, 245)   # 中央浅色方块主体
+        c.resize(600, 600)
+        c.show()
+        QApplication.processEvents()
+        return c
+
+    def drag_outline(c, pts):
+        """点击式磁性套索：点一下定起点 → 移动轨迹自动吸附 → 点起点闭合。"""
+        def me(kind, ip):
+            s = c._to_screen(ip)
+            btn = Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton
+            return QMouseEvent(kind, QPointF(s.x(), s.y()), Qt.LeftButton,
+                               btn, Qt.NoModifier)
+        # 第一下点起点
+        c.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+        c.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+        # 鼠标轨迹（不按键）自动吸附；末点回到起点附近
+        for p in pts[1:]:
+            c.mouseMoveEvent(me(QEvent.MouseMove, p))
+        # 点起点闭合
+        c.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+        c.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+        QApplication.processEvents()
+
+    # 1) outline_to_mask：折线 → 闭合填充掩码；QPoint 与元组都支持
+    m = matting.outline_to_mask(100, 100,
+                                [(20, 20), (80, 20), (80, 80), (20, 80)])
+    ok1 = m.shape == (100, 100) and m[50, 50] == 255 and m[5, 5] == 0
+    m2 = matting.outline_to_mask(100, 100,
+                                 [QPoint(20, 20), QPoint(80, 20), QPoint(80, 80)])
+    ok1b = int(np.count_nonzero(m2)) > 0
+
+    # 2) AI 贴合轮廓时选 AI，软边保留；AI 落在轮廓外时被裁掉并回落到 GrabCut
+    img = make_canvas()
+    ol = matting.outline_to_mask(300, 300,
+                                 [(90, 90), (210, 90), (210, 210), (90, 210)])
+    soft = np.zeros((300, 300), np.uint8)
+    soft[100:200, 100:200] = 255
+    r_ai = matting.guide_by_outline(img.base, ol, (soft, soft))
+    ok2 = bool(r_ai and r_ai[3] == "ai" and r_ai[0][150, 150] == 255
+               and r_ai[0][10, 10] == 0 and r_ai[1] is not None)
+    bad = np.zeros((300, 300), np.uint8)
+    bad[5:40, 5:40] = 255
+    r_gc = matting.guide_by_outline(img.base, ol, (bad, bad))
+    ok2b = bool(r_gc and r_gc[0][150, 150] == 255 and r_gc[0][20, 20] == 0)
+    ok2c = bool(matting.guide_by_outline(img.base, ol, None) is not None)  # 无 AI 回退
+
+    # 3) 轮廓过小 → None（不误触发）
+    tiny = matting.outline_to_mask(300, 300,
+                                   [(10, 10), (15, 10), (15, 15), (10, 15)])
+    ok3 = matting.guide_by_outline(img.base, tiny, (soft, soft)) is None
+
+    # 4) 画布完整交互：进抠图 → 点辅助按钮 → 描一圈 → 选区更新、退出描轮廓态
+    cv = make_canvas()
+    cv._set_tool("matte")
+    QApplication.processEvents()
+    cv._matte_guide_begin()
+    began = cv._matte_outline_pending and cv._mode == "matte_outline"
+    drag_outline(cv, [QPoint(95, 95), QPoint(205, 95), QPoint(205, 205),
+                      QPoint(95, 205), QPoint(95, 95)])
+    done = (not cv._matte_outline_pending
+            and cv._matte_preview is not None
+            and cv._matte_preview[150, 150] == 255
+            and cv._matte_preview[10, 10] == 0
+            and cv._matte_overlay is not None)
+    ok4 = bool(began and done)
+
+    # 5) 面板按钮、提示、引擎标签与 8 语言文案
+    sp = StylePanel()
+    sp.set_matte_engine("grabcut")
+    ok5 = bool(sp._matte_guide_btn.text() == t("磁性套索辅助识别")
+               and sp._matte_guide_hint.text()
+               and t("本次识别：") in sp._matte_engine_label.text())
+    keys = ("磁性套索辅助识别",
+            "自动识别不准时，点此按钮后在主体边缘点一下定起点，移动鼠标轮廓会自动吸附；点错了按退格键撤销，点回起点即完成识别。",
+            "本次识别：", "本机 AI", "轮廓识别")
+    ok5b = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k]) for k in keys)
+
+    record("V548 磁性套索辅助识别（AI/GrabCut取优/无AI回退/画布交互/八语言）",
+           all([ok1, ok1b, ok2, ok2b, ok2c, ok3, ok4, ok5, ok5b]),
+           f"掩码={ok1}/{ok1b} AI选取={ok2} 错位置回落={ok2b} "
+           f"无AI={ok2c} 小轮廓={ok3} 画布={ok4} 面板={ok5}/{ok5b}")
+
+
+def test_v549_magnetic_lasso() -> None:
+    """V549：磁性套索——采样点吸附真实边界，插值贴边，孔洞不被锁成主体。"""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QPointF, Qt, QEvent
+    from PySide6.QtGui import QImage, QMouseEvent
+    from snap_editor import Canvas
+    import matting
+
+    sz = 300
+    img = QImage(sz, sz, QImage.Format_ARGB32)
+    img.fill(0xff303030)
+    arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    arr[100:200, 100:200, :3] = (245, 245, 245)
+
+    # 1) 边缘图：边界强、内部弱
+    edge = matting.build_edge_map(img)
+    ok1 = bool(edge[150, 100] > 0.7 and edge[150, 150] < 0.1)
+
+    # 2) 画偏 12px 的点被拉回边界附近
+    sx, sy = matting.snap_to_edge(edge, 88, 150, radius=16)
+    ok2 = bool(abs(sx - 100) <= 3 and abs(sy - 150) <= 3)
+
+    # 3) 插值补点：沿边拖动生成多个贴边点
+    seg = matting.magnetic_segment(edge, (92, 150), (208, 150), step=8, radius=10)
+    ok3 = bool(len(seg) >= 10 and all(abs(p[1] - 150) <= 4 for p in seg))
+
+    # 4) 画布交互：画在偏离 8px 的位置，吸附后轮廓贴近真实边界
+    cv = Canvas(QImage(sz, sz, QImage.Format_ARGB32), [])
+    cv.base.fill(0xff303030)
+    b = np.frombuffer(cv.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    b[100:200, 100:200, :3] = (245, 245, 245)
+    cv.resize(600, 600)
+    cv.show()
+    QApplication.processEvents()
+    cv._set_tool("matte")
+    QApplication.processEvents()
+    cv._matte_guide_begin()
+
+    from PySide6.QtGui import QKeyEvent
+
+    def me(kind, ip):
+        s = cv._to_screen(ip)
+        btn = Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton
+        return QMouseEvent(kind, QPointF(s.x(), s.y()), Qt.LeftButton,
+                           btn, Qt.NoModifier)
+
+    # 画在 92..208（真实边界 100..199）：点一下定起点，移动轨迹自动吸附
+    pts = [QPoint(92, 92), QPoint(208, 92), QPoint(208, 208),
+           QPoint(92, 208), QPoint(92, 92)]
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+    for p in pts[1:]:
+        last = cv._matte_outline_raw
+        for i in range(1, 13):
+            q = QPoint(int(last.x() + (p.x() - last.x()) * i / 12),
+                       int(last.y() + (p.y() - last.y()) * i / 12))
+            cv.mouseMoveEvent(me(QEvent.MouseMove, q))
+    snapped = list(cv._matte_outline_pts)
+    xs = [p.x() for p in snapped]
+    ys = [p.y() for p in snapped]
+    ok4 = bool(len(snapped) >= 20 and min(xs) >= 94 and max(xs) <= 205
+               and min(ys) >= 94 and max(ys) <= 205)
+
+    # 退格删点：删掉最近一个吸附点，点数减一
+    before = len(cv._matte_outline_pts)
+    cv.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
+    ok_backspace = len(cv._matte_outline_pts) == before - 1
+
+    # 点起点闭合（新交互：松手不识别，点起点才识别）
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+    QApplication.processEvents()
+    ok4b = bool(not cv._matte_outline_pending
+                and cv._matte_preview is not None
+                and cv._matte_preview[150, 150] == 255
+                and cv._matte_preview[10, 10] == 0)
+
+    # Esc 取消：重新进入套索、描两点、按 Esc 后清空并退出描点态
+    cv._matte_guide_begin()
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+    cv.mouseMoveEvent(me(QEvent.MouseMove, QPoint(150, 92)))
+    had = len(cv._matte_outline_pts) > 0
+    cv.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    ok_esc = bool(had and not cv._matte_outline_pending
+                  and cv._mode == "idle" and not cv._matte_outline_pts)
+
+    # 5) 带孔主体：轮廓包住背景孔洞时，孔洞不得被强制判为主体
+    ring = QImage(sz, sz, QImage.Format_ARGB32)
+    ring.fill(0xff303030)
+    ra = np.frombuffer(ring.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    ra[80:220, 80:220, :3] = (245, 245, 245)
+    ra[130:170, 130:170, :3] = (48, 48, 48)
+    ol = matting.outline_to_mask(sz, sz,
+                                 [(70, 70), (230, 70), (230, 230), (70, 230)])
+    rr = matting.guide_by_outline(ring, ol, None)
+    ok5 = bool(rr and rr[0][100, 100] == 255 and rr[0][150, 150] == 0)
+
+    record("V549 磁性套索（边界吸附/插值/画布贴边/退格删点/点击闭合/Esc取消/孔洞剔除）",
+           all([ok1, ok2, ok3, ok4, ok_backspace, ok4b, ok_esc, ok5]),
+           f"边缘图={ok1} 吸附={ok2} 插值={ok3} 贴边={ok4} "
+           f"退格={ok_backspace} 闭合={ok4b} Esc={ok_esc} 孔洞={ok5}")
+
+
+def test_v550_hybrid_edge_and_bool_range() -> None:
+    """V550：磁性套索混合 AI 边缘 + 区域布尔（交集/并集）修正。"""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QPointF, Qt, QEvent
+    from PySide6.QtGui import QImage, QMouseEvent, QKeyEvent
+    from snap_editor import Canvas
+    from snapeditor import StylePanel
+    import matting
+    from i18n import t
+    from i18n_data import _ROWS
+
+    sz = 300
+    img = QImage(sz, sz, QImage.Format_ARGB32)
+    img.fill(0xff303030)
+    arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    arr[100:200, 100:200, :3] = (245, 245, 245)
+
+    # 1) 混合边缘：颜色边缘保底，AI 边缘叠加；AI 认错也不削弱真实颜色边界
+    color = matting.build_edge_map(img)
+    soft = np.zeros((sz, sz), np.uint8)
+    soft[100:200, 100:200] = 255
+    hybrid = matting.build_edge_map(img, ai_soft=soft)
+    ok1a = bool(hybrid.shape == color.shape and float(hybrid.max()) <= 1.0
+                and hybrid[150, 100] >= color[150, 100] - 1e-6)
+    wrong = np.zeros((sz, sz), np.uint8)
+    wrong[5:35, 5:35] = 255
+    hybrid_wrong = matting.build_edge_map(img, ai_soft=wrong)
+    ok1b = bool(hybrid_wrong[150, 100] >= color[150, 100] - 1e-6
+                and hybrid_wrong[150, 150] < 0.1)
+    # 纯色底图：颜色边缘全 0，只有 AI 边缘能给出轮廓（证明混合真的生效）
+    flat = QImage(sz, sz, QImage.Format_ARGB32)
+    flat.fill(0xff808080)
+    flat_color = matting.build_edge_map(flat)
+    flat_hybrid = matting.build_edge_map(flat, ai_soft=soft)
+    ok1c = bool(float(flat_color.max()) < 1e-6
+                and flat_hybrid[150, 100] > 0.1
+                and flat_hybrid[150, 150] < 0.05)
+    ok1d = bool(np.array_equal(matting.build_edge_map(img),
+                               matting.build_edge_map(img, ai_soft=None)))
+
+    # 2) 布尔函数：交集只留重叠，并集合并两处；软边同步做布尔
+    prev = np.zeros((sz, sz), np.uint8)
+    prev[100:200, 100:200] = 255
+    ol = matting.outline_to_mask(
+        sz, sz, [(150, 150), (250, 150), (250, 250), (150, 250)])
+    inter, inter_soft = matting.boolean_select(prev, ol, "intersect", soft=prev)
+    uni, uni_soft = matting.boolean_select(prev, ol, "union", soft=prev)
+    ok2a = bool(inter[175, 175] == 255 and inter[125, 125] == 0
+                and inter[225, 225] == 0
+                and inter_soft[175, 175] == 255 and inter_soft[125, 125] == 0)
+    ok2b = bool(uni[125, 125] == 255 and uni[225, 225] == 255
+                and uni[125, 225] == 0 and uni[175, 175] == 255)
+    grad = np.zeros((sz, sz), np.uint8)
+    grad[100:200, 100:200] = 128
+    _, grad_inter = matting.boolean_select(prev, ol, "intersect", soft=grad)
+    _, grad_uni = matting.boolean_select(prev, ol, "union", soft=grad)
+    ok2c = bool(grad_inter[175, 175] == 128 and grad_inter[125, 125] == 0
+                and grad_uni[225, 225] == 255 and grad_uni[125, 125] == 128)
+
+    # 3) 画布：预设识别结果 → 点「取交集」→ 另画一圈 → 选区更新为交集
+    cv = Canvas(QImage(sz, sz, QImage.Format_ARGB32), [])
+    cv.base.fill(0xff303030)
+    b = np.frombuffer(cv.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    b[100:200, 100:200, :3] = (245, 245, 245)
+    cv.resize(600, 600)
+    cv.show()
+    QApplication.processEvents()
+    cv._set_tool("matte")
+    QApplication.processEvents()
+    cv._matte_preview = prev.copy()
+    cv._matte_soft = prev.copy()
+    cv._matte_gc = None
+    cv._matte_engine = "ai"
+    cv._matte_overlay = None
+
+    def me(kind, ip, btn=Qt.LeftButton):
+        s = cv._to_screen(ip)
+        bstate = Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton
+        return QMouseEvent(kind, QPointF(s.x(), s.y()), btn, bstate, Qt.NoModifier)
+
+    cv._matte_bool_begin("intersect")
+    began = bool(cv._matte_outline_pending and cv._matte_bool_mode == "intersect")
+    # 零边缘图：吸附保持用户画的 150..250 方框，便于断言
+    cv._matte_edge_map = np.zeros((sz, sz), np.float32)
+    pts = [QPoint(150, 150), QPoint(250, 150), QPoint(250, 250),
+           QPoint(150, 250), QPoint(150, 150)]
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+    for p in pts[1:]:
+        cv.mouseMoveEvent(me(QEvent.MouseMove, p, Qt.NoButton))
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, pts[0]))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, pts[0]))
+    QApplication.processEvents()
+    ok3 = bool(began and not cv._matte_outline_pending
+               and cv._matte_bool_mode == ""
+               and cv._matte_preview[175, 175] == 255
+               and cv._matte_preview[125, 125] == 0
+               and cv._matte_preview[225, 225] == 0)
+
+    # 4) Esc 取消布尔描点：退出套索态且不残留布尔模式
+    cv._matte_bool_begin("union")
+    cv._matte_edge_map = np.zeros((sz, sz), np.float32)
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, QPoint(150, 150)))
+    had = len(cv._matte_outline_pts) > 0
+    cv.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    ok4 = bool(had and not cv._matte_outline_pending
+               and cv._matte_bool_mode == "" and cv._mode == "idle")
+
+    # 5) 面板：按钮文案、来源标签、第二阶段隐藏
+    sp = StylePanel()
+    sp.set_matte_engine("bool_intersect")
+    ok5 = bool(sp._matte_bool_intersect_btn.text() == t("取交集·只留圈内")
+               and sp._matte_bool_union_btn.text() == t("取并集·补进圈内")
+               and t("取交集·只留圈内") in sp._matte_engine_label.text())
+    sp.set_matte_stage(True)
+    ok5b = bool(sp._matte_bool_intersect_btn.isHidden()
+                and sp._matte_bool_union_btn.isHidden()
+                and sp._matte_bool_hint.isHidden()
+                and sp._matte_bool_label.isHidden())
+
+    # 6) 八语言词条完整
+    keys = ("范围修正 · 若主体识别偏大或偏小，另画一圈修正：",
+            "取交集·只留圈内", "取并集·补进圈内",
+            "取交集：只保留识别结果与新圈重叠的部分，修掉多圈的背景；"
+            "取并集：把新圈内的部分补进主体，补回漏掉的区域。画法同磁性套索。")
+    ok6 = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k])
+              for k in keys)
+
+    record("V550 套索混合AI边缘 + 区域布尔修正（交集/并集/画布/Esc/面板/八语言）",
+           all([ok1a, ok1b, ok1c, ok1d, ok2a, ok2b, ok2c, ok3, ok4,
+                ok5, ok5b, ok6]),
+           f"混合={ok1a} 兜底={ok1b} 纯AI={ok1c} 退化={ok1d} "
+           f"交集={ok2a} 并集={ok2b} 软边={ok2c} 画布={ok3} Esc={ok4} "
+           f"面板={ok5}/{ok5b} 八语言={ok6}")
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -9543,6 +9883,9 @@ if __name__ == "__main__":
     test_v543_contact_email()
     test_v543_save_and_transparency()
     test_v545_check_update()
+    test_v548_outline_guided_matting()
+    test_v549_magnetic_lasso()
+    test_v550_hybrid_edge_and_bool_range()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

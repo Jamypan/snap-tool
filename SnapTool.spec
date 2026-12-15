@@ -82,6 +82,10 @@ excludes = [
     'IPython', 'jupyter', 'notebook', 'torch', 'torchvision', 'tensorflow',
     'scipy', 'sklearn', 'sympy', 'pandas', 'numba', 'llvmlite',
     'pytest', 'sphinx', 'setuptools', 'pip', 'wx', 'plotly', 'bokeh', 'seaborn',
+    # 开发机后来装了 transformers/huggingface 用于别的 AI 项目，RapidOCR 只依赖
+    # onnxruntime，不需要这些。若不排除，PyInstaller 会把 2700+ 模块收进包里，
+    # 体积从 ~356MB 虚增到 ~467MB，7z 第二分卷逼近 Gitee 100MB 上限。
+    'transformers', 'huggingface_hub', 'tokenizers', 'hf_xet',
 ]
 
 a = Analysis(
@@ -147,6 +151,10 @@ _drop_datas = (
     'onnxruntime/tools/',
     'onnxruntime/transformers/',
     'onnxruntime/quantization/',
+    'transformers/',             # 开发机环境里的无关 AI 包，程序不用
+    'huggingface_hub/',
+    'tokenizers/',
+    'hf_xet/',
     '.dist-info/',
     '/py.typed',
     '.pyi',

@@ -123,6 +123,7 @@ from ui_theme import (
 REPAINT_INTERVAL_MS = 10.0
 
 
+
 class Canvas(QWidget):
     """窗口化编辑器的画布：缩放显示截图 + 对象化标注交互。"""
 
@@ -211,6 +212,17 @@ class Canvas(QWidget):
         self._matte_overlay = None      # 缓存的遮罩层 QImage（贴底图绘制）
         self._matte_dirty = False       # 本轮笔刷画了新种子，松手需重算
         self._matte_source: QImage | None = None  # 执行抠图前的原图
+        # VA54.8：人工辅助识别——用户描一圈主体轮廓，AI/GrabCut 各算后取优
+        self._matte_outline_pending = False   # 面板点了「描轮廓辅助」，等待用户画
+        self._matte_outline_pts: list = []    # 图像坐标轮廓点 [(x,y), ...]
+        # VA54.8：磁性套索——预计算边缘强度图，采样点自动吸附到真实边界
+        self._matte_edge_map = None           # np.ndarray | None
+        self._matte_outline_raw = None        # 上一次鼠标原始位置（QPoint）
+        self._matte_outline_cursor = None     # 当前鼠标位置（画吸附范围圈）
+        # VA54.9：套索开始时缓存的 AI 结果，供识别复用（避免推理两次）
+        self._matte_guide_ai_res = None
+        # VA54.9：布尔后处理——"" 普通套索识别 / "intersect" 取交集 / "union" 取并集
+        self._matte_bool_mode = ""
 
         # 视图变换：把物理图像坐标映射到画布像素
         self.view_scale = 1.0
@@ -539,6 +551,15 @@ class Canvas(QWidget):
                 continue
             if key == "matte_redo":
                 self._matte_detect(force=True)
+                continue
+            if key == "matte_guide":
+                self._matte_guide_begin()
+                continue
+            if key == "matte_bool_intersect":
+                self._matte_bool_begin("intersect")
+                continue
+            if key == "matte_bool_union":
+                self._matte_bool_begin("union")
                 continue
             if key == "matte_brush":
                 self._matte_brush = str(value)
@@ -1235,6 +1256,10 @@ class Canvas(QWidget):
             super().keyPressEvent(ev)
             return
         if k == Qt.Key_Escape:
+            # VA54.8：磁性套索描点中按 Esc 放弃本次套索，不关闭编辑器
+            if self._mode == "matte_outline":
+                self._matte_outline_cancel()
+                return
             # VA54：画多边形时 Esc 只放弃草稿，不关闭编辑器
             if self._mode == "polydrawing":
                 self._draft = None
@@ -1251,6 +1276,13 @@ class Canvas(QWidget):
             self.copy_requested.emit(self.compose())
             return
         if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            # VA54.8：磁性套索描点中，退格/Delete 删除最近一个吸附点
+            if self._mode == "matte_outline" and self._matte_outline_pts:
+                self._matte_outline_pts.pop()
+                if not self._matte_outline_pts:
+                    self._matte_outline_raw = None
+                self.update()
+                return
             # 删除当前选中的标注（可 Ctrl+Z 恢复）
             self.delete_selected()
             return
@@ -1327,6 +1359,13 @@ class Canvas(QWidget):
         self._matte_overlay = None
         self._matte_dirty = False
         self._matte_source = None
+        self._matte_outline_pending = False
+        self._matte_outline_pts = []
+        self._matte_edge_map = None
+        self._matte_outline_raw = None
+        self._matte_outline_cursor = None
+        self._matte_guide_ai_res = None
+        self._matte_bool_mode = ""
 
     def _matte_seed_dab(self, mask: np.ndarray, pos: QPoint) -> None:
         """在种子掩码上画一个圆盘 dab（只动局部窗口，避免整图运算）。"""
@@ -1343,10 +1382,10 @@ class Canvas(QWidget):
         mask[y0:y1, x0:x1][disk] = 255
 
     def _matte_paint_seed(self, pos: QPoint) -> None:
-        """一阶段笔刷：keep=加入主体（绿），erase=剔除（红）。
+        """一阶段精确笔刷：绿色加入主体 / 红色从主体剔除。
 
-        AI 引擎下直接改选区与软边 alpha（所见即所得，无需重算）；
-        GrabCut 回退路径只记种子，松手后统一迭代重算。
+        只改鼠标经过的圆盘，AI 路径直接写回软 alpha，GrabCut 路径标记
+        脏数据、松手后统一重算。
         """
         if self._matte_preview is None:
             return
@@ -1354,7 +1393,7 @@ class Canvas(QWidget):
             h, w = self._matte_preview.shape
             self._matte_add = np.zeros((h, w), dtype=np.uint8)
             self._matte_rm = np.zeros((h, w), dtype=np.uint8)
-        keep = self._matte_brush == "keep"
+        keep = self._matte_brush != "erase"
         target = self._matte_add if keep else self._matte_rm
         self._matte_seed_dab(target, pos)
         if self._matte_engine == "ai":
@@ -1438,6 +1477,134 @@ class Canvas(QWidget):
             if hasattr(self.style_panel, "set_matte_stage"):
                 self.style_panel.set_matte_stage(False)
         finally:
+            QApplication.restoreOverrideCursor()
+        self.update()
+
+    def _matte_guide_begin(self, bool_mode: str = "") -> None:
+        """VA54.9：磁性套索——轮廓沿鼠标轨迹自动吸附。
+
+        bool_mode 为 "" 时是套索识别（本来的行为）；为 "intersect"/"union"
+        时是布尔后处理：用户再画一圈独立范围，闭合后与当前识别选区做交/并。
+        识别模式下会先跑一次本机 AI，把 AI 主体边缘混进吸附图——AI 认对时
+        更贴主体，认错时颜色边缘仍在兜底；AI 不可用自动退化成纯颜色边缘。
+        """
+        if self._matte_active:
+            return
+        import matting
+        self._matte_bool_mode = bool_mode
+        ai_soft = None
+        self._matte_guide_ai_res = None
+        if not bool_mode:
+            # 只有套索识别需要 AI 辅助边缘；布尔后处理只按用户画的圈算。
+            try:
+                import ai_matting
+                if ai_matting.available():
+                    from PySide6.QtWidgets import QApplication
+                    QApplication.setOverrideCursor(Qt.WaitCursor)
+                    try:
+                        self._matte_guide_ai_res = ai_matting.segment(self.base)
+                    finally:
+                        QApplication.restoreOverrideCursor()
+                    if self._matte_guide_ai_res is not None:
+                        ai_soft = self._matte_guide_ai_res[0]
+            except Exception:
+                self._matte_guide_ai_res = None
+                ai_soft = None
+        self._matte_edge_map = matting.build_edge_map(self.base, ai_soft=ai_soft)
+        self._matte_outline_pending = True
+        self._matte_outline_pts = []
+        self._matte_outline_raw = None
+        self._matte_outline_cursor = None
+        self._mode = "matte_outline"
+        self.setCursor(Qt.CrossCursor)
+        self.update()
+
+    def _matte_bool_begin(self, op: str) -> None:
+        """VA54.9：点面板「取交集/取并集」——进入画独立范围的套索态。
+
+        没有前置识别结果时先跑一次自动识别，保证布尔有对象可算。
+        """
+        if self._matte_active:
+            return
+        if self._matte_preview is None:
+            self._matte_detect(force=True)
+            if self._matte_preview is None:
+                return
+        self._matte_guide_begin(bool_mode=op)
+
+    def _matte_outline_cancel(self) -> None:
+        """VA54.8：放弃本次磁性套索描点（Esc），回到普通抠图态。"""
+        self._matte_outline_pending = False
+        self._mode = "idle"
+        self.setCursor(Qt.ArrowCursor)
+        self._matte_outline_pts = []
+        self._matte_edge_map = None
+        self._matte_outline_raw = None
+        self._matte_outline_cursor = None
+        self._matte_guide_ai_res = None
+        self._matte_bool_mode = ""
+        self.update()
+
+    def _matte_guide_apply(self) -> None:
+        """套索闭合：识别模式走 AI/GrabCut 取优；布尔模式与现有选区做交/并。"""
+        self._matte_outline_pending = False
+        self._mode = "idle"
+        self.setCursor(Qt.ArrowCursor)
+        pts = self._matte_outline_pts
+        bool_mode = self._matte_bool_mode
+        self._matte_outline_pts = []
+        self._matte_edge_map = None
+        self._matte_outline_raw = None
+        self._matte_outline_cursor = None
+        self._matte_bool_mode = ""
+        if len(pts) < 3:
+            self._matte_guide_ai_res = None
+            self.update()
+            return
+        from PySide6.QtWidgets import QApplication
+        import matting
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            ol = matting.outline_to_mask(self.base.height(), self.base.width(), pts)
+            if bool_mode:
+                # 布尔后处理：在现有识别结果上取交集/并集，展示来源标签。
+                if self._matte_preview is None:
+                    self.update()
+                    return
+                prev, soft = matting.boolean_select(
+                    self._matte_preview, ol, bool_mode,
+                    soft=self._matte_soft)
+                self._matte_preview, self._matte_soft = prev, soft
+                if self._matte_gc is not None:
+                    # GrabCut 路径同步更新底掩码，后续笔刷重算才不会丢掉布尔结果
+                    import cv2
+                    self._matte_gc = np.where(
+                        prev > 0, cv2.GC_FGD, cv2.GC_BGD
+                    ).astype(np.uint8)
+                self._matte_add = None
+                self._matte_rm = None
+                self._matte_dirty = False
+                self._matte_rebuild_overlay()
+                if hasattr(self.style_panel, "set_matte_engine"):
+                    self.style_panel.set_matte_engine("bool_" + bool_mode)
+            else:
+                # 识别模式：复用套索开始时算好的 AI 结果，避免推理两次。
+                ai_res = self._matte_guide_ai_res
+                result = matting.guide_by_outline(self.base, ol, ai_result=ai_res)
+                if result is None:
+                    self.update()
+                    return
+                prev, soft, gc, engine = result
+                self._matte_preview, self._matte_soft = prev, soft
+                self._matte_gc, self._matte_engine = gc, engine
+                self._matte_add = None
+                self._matte_rm = None
+                self._matte_dirty = False
+                self._matte_rebuild_overlay()
+                if hasattr(self.style_panel, "set_matte_engine"):
+                    self.style_panel.set_matte_engine(engine)
+        finally:
+            self._matte_guide_ai_res = None
             QApplication.restoreOverrideCursor()
         self.update()
 
@@ -1597,6 +1764,41 @@ class Canvas(QWidget):
                 self._selected = None
                 self._on_select_changed()
             return
+        # VA54.8：磁性套索——点一下定起点，之后鼠标轨迹自动吸附；
+        # 点回起点附近即闭合并识别，点其它位置则补一个吸附点。
+        if self._tool == "matte" and self._matte_outline_pending:
+            self._mode = "matte_outline"
+            import matting
+            if self._matte_edge_map is None:
+                self._matte_edge_map = matting.build_edge_map(self.base)
+            pts = self._matte_outline_pts
+            if pts:
+                first = pts[0]
+                # 点回起点 → 闭合结束（留足阈值，缩放后也好点中）
+                if (pos - first).manhattanLength() <= 18:
+                    if len(pts) >= 3:
+                        pts.append(QPoint(first))
+                    self._matte_guide_apply()
+                    return
+                # 点别处 → 吸附补一个点，方便跳点定位
+                last = pts[-1]
+                sx, sy = matting.snap_to_edge(
+                    self._matte_edge_map, pos.x(), pos.y(), radius=14,
+                    prev=(last.x(), last.y()))
+                for mx, my in matting.magnetic_segment(
+                        self._matte_edge_map, (last.x(), last.y()), (sx, sy)):
+                    pts.append(QPoint(mx, my))
+            else:
+                # 第一下：吸附定起点
+                sx, sy = matting.snap_to_edge(
+                    self._matte_edge_map, pos.x(), pos.y(), radius=18)
+                pts.append(QPoint(sx, sy))
+            self._matte_outline_raw = QPoint(pos)
+            self._matte_outline_cursor = QPoint(pos)
+            self.setCursor(Qt.CrossCursor)
+            self.update()
+            return
+
         # VA54.1：抠图工具——确认抠图后是 alpha 修正笔刷；
         # 否则是选区笔刷（加入主体 / 从主体剔除），松手自动更新边缘
         if self._tool == "matte":
@@ -1667,6 +1869,26 @@ class Canvas(QWidget):
             s.curved_edges[edge_index] = (c0, c1)
             self._repaint()
             return
+        # VA54.8：磁性套索——无需按住鼠标，鼠标轨迹自动吸附采点。
+        # 有了起点才采点；每移 8px 取一个吸附点并插值补点。
+        if self._mode == "matte_outline" and self._matte_outline_pts:
+            pts = self._matte_outline_pts
+            self._matte_outline_cursor = QPoint(pos)
+            raw = self._matte_outline_raw
+            if raw is not None and (pos - raw).manhattanLength() < 8:
+                return
+            self._matte_outline_raw = QPoint(pos)
+            import matting
+            last = pts[-1]
+            sx, sy = matting.snap_to_edge(
+                self._matte_edge_map, pos.x(), pos.y(), radius=14,
+                prev=(last.x(), last.y()))
+            for mx, my in matting.magnetic_segment(
+                    self._matte_edge_map, (last.x(), last.y()), (sx, sy)):
+                pts.append(QPoint(mx, my))
+            self.update()
+            return
+
         # VA54.1：抠图笔刷拖动（一阶段画种子，二阶段改 alpha）
         if self._tool == "matte" and (ev.buttons() & Qt.LeftButton):
             self._matte_paint(pos)
@@ -2070,6 +2292,38 @@ class Canvas(QWidget):
             cur = getattr(self, "_poly_cursor", None)
             if cur is not None:
                 p.drawLine(self._to_screen(pts[-1]), self._to_screen(cur))
+            p.restore()
+
+        # VA54.8：磁性套索——画吸附后的轮廓、锚点与吸附范围提示圈
+        if self._mode == "matte_outline" and len(self._matte_outline_pts) >= 2:
+            p.save()
+            guide = QPen(QColor("#0d9488"), 2)
+            guide.setStyle(Qt.DashLine)
+            p.setPen(guide)
+            p.setBrush(Qt.NoBrush)
+            pts = self._matte_outline_pts
+            for qa, qb in zip(pts, pts[1:]):
+                p.drawLine(self._to_screen(qa), self._to_screen(qb))
+            # 吸附锚点（像 PS 磁性套索那样显示节点）
+            p.setPen(QPen(QColor("#ffffff"), 1))
+            p.setBrush(QBrush(QColor("#0d9488")))
+            step = max(1, len(pts) // 40)
+            for q in pts[::step]:
+                s = self._to_screen(q)
+                p.drawEllipse(QRectF(s.x() - 2, s.y() - 2, 4, 4))
+            # 起点画个小圆圈，提示「绕回起点闭合」
+            s0 = self._to_screen(pts[0])
+            p.setPen(QPen(QColor("#0d9488"), 2))
+            p.setBrush(QBrush(QColor("#ffffff")))
+            p.drawEllipse(QRectF(s0.x() - 4, s0.y() - 4, 8, 8))
+            # 鼠标处的吸附搜索范围
+            cur = getattr(self, "_matte_outline_cursor", None)
+            if cur is not None:
+                sc = self._to_screen(cur)
+                rr = 14 * self.view_scale
+                p.setPen(QPen(QColor("#0d9488"), 1, Qt.DotLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QRectF(sc.x() - rr, sc.y() - rr, 2 * rr, 2 * rr))
             p.restore()
 
         # VA54.1：抠图选区遮罩层（选区外压暗 + 边缘高亮 + 种子标记）

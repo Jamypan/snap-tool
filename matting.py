@@ -21,8 +21,99 @@ from PySide6.QtGui import QImage
 __all__ = [
     "auto_matting", "detect_subject", "refine_subject", "apply_subject_alpha",
     "brush_alpha", "refine_edges", "remove_white_fringe",
-    "smooth_edges", "apply_alpha_mask", "qimage_to_bgra", "bgra_to_qimage",
+    "smooth_edges",     "apply_alpha_mask", "qimage_to_bgra", "bgra_to_qimage",
+    "guide_by_outline", "boolean_select",
+    "build_edge_map", "snap_to_edge", "magnetic_segment",
 ]
+
+
+def _edge_strength(bgr: np.ndarray) -> np.ndarray:
+    """0~1 的边缘强度图：95 分位归一化，抑制纯色图的噪声放大。"""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    # 用 99 分位归一化；纯色图上边缘像素占比可能不足 1%（p99 仍为 0），
+    # 这时退化为用最大值，避免整张边缘图被压成 0。
+    hi = float(np.percentile(mag, 99))
+    if hi < 1e-6:
+        hi = float(mag.max())
+    if hi < 1e-6:
+        return np.zeros(mag.shape, dtype=np.float32)
+    return np.clip(mag / hi, 0.0, 1.0).astype(np.float32)
+
+
+def build_edge_map(img: QImage, ai_soft: np.ndarray | None = None) -> np.ndarray:
+    """为磁性套索预计算边缘强度图（只算一次，拖动时直接查表）。
+
+    VA54.9：可选叠加 AI 主体边缘（来自本机 AI 的 soft alpha）。注意这是
+    「混合」而非「替换」——最终边缘 = max(颜色边缘, 0.85 × AI 边缘)，颜色
+    边缘始终保留。这样 AI 认对时套索更贴主体轮廓，AI 认错时颜色边缘兜底，
+    套索不会被错误 AI 一路带偏。ai_soft 为 None 时退化为纯颜色边缘（老行为）。
+    """
+    arr = qimage_to_bgra(img)
+    color = _edge_strength(np.ascontiguousarray(arr[:, :, :3]))
+    if ai_soft is None:
+        return color
+    s = np.asarray(ai_soft, dtype=np.uint8)
+    h, w = color.shape
+    if s.shape != (h, w):
+        s = cv2.resize(s, (w, h), interpolation=cv2.INTER_LINEAR)
+    f = s.astype(np.float32) / 255.0
+    gx = cv2.Sobel(f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(f, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    hi = float(mag.max())
+    if hi < 1e-6:
+        return color
+    ai_edge = np.clip(mag / hi, 0.0, 1.0).astype(np.float32)
+    return np.maximum(color, ai_edge * 0.85).astype(np.float32)
+
+
+def snap_to_edge(edge: np.ndarray, x: int, y: int, radius: int = 14,
+                 prev: tuple[int, int] | None = None) -> tuple[int, int]:
+    """把鼠标采样点吸附到附近梯度最强的像素——磁性套索的核心。
+
+    评分 = 边缘强度 - 距离惩罚 - 跳离上一个吸附点的惩罚。后两项保证在
+    平行边缘（如羊毛纹理）上不会乱跳，轮廓连续贴合同一条真实边界。
+    """
+    h, w = edge.shape
+    x0 = max(0, int(x) - radius)
+    x1 = min(w, int(x) + radius + 1)
+    y0 = max(0, int(y) - radius)
+    y1 = min(h, int(y) + radius + 1)
+    if x0 >= x1 or y0 >= y1:
+        return (int(x), int(y))
+    sub = edge[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    score = sub - 0.12 * (
+        np.sqrt((xx - x) ** 2 + (yy - y) ** 2) / max(1, radius))
+    if prev is not None:
+        dprev = np.sqrt((xx - prev[0]) ** 2 + (yy - prev[1]) ** 2)
+        score -= 0.10 * np.clip(dprev / max(1, radius * 2), 0.0, 1.0)
+    k = int(np.argmax(score))
+    iy, ix = divmod(k, sub.shape[1])
+    return (x0 + ix, y0 + iy)
+
+
+def magnetic_segment(edge: np.ndarray, p0, p1, step: int = 7,
+                     radius: int = 10) -> list[tuple[int, int]]:
+    """两个采样点之间插值并逐点吸附，让轮廓沿曲线贴边而不是折线。"""
+    x0, y0 = int(p0[0]), int(p0[1])
+    x1, y1 = int(p1[0]), int(p1[1])
+    dist = float(np.hypot(x1 - x0, y1 - y0))
+    n = max(1, int(dist // max(2, step)))
+    out: list[tuple[int, int]] = []
+    prev = (x0, y0)
+    for i in range(1, n):
+        t = i / n
+        mx = int(round(x0 + (x1 - x0) * t))
+        my = int(round(y0 + (y1 - y0) * t))
+        prev = snap_to_edge(edge, mx, my, radius, prev)
+        out.append(prev)
+    out.append((x1, y1))
+    return out
 
 
 def _grab_cut(bgr: np.ndarray, gc_mask: np.ndarray, rect=None,
@@ -98,6 +189,171 @@ def refine_subject(img: QImage, gc_mask: np.ndarray,
     if gc is None:
         return None
     return gc, _preview_of(gc)
+
+
+# ---------------------------------------------------------------------------
+# 人工辅助识别：用户用笔描一圈主体的大概轮廓，AI 与 GrabCut 各算一遍，
+# 取与轮廓更贴合的那个作为选区。VA54.8。
+# ---------------------------------------------------------------------------
+
+def outline_to_mask(h: int, w: int, points: list) -> np.ndarray:
+    """把用户描的闭合折线（[(x,y), ...]）画成 0/255 的填充多边形掩码。"""
+    mask = np.zeros((h, w), dtype=np.uint8)
+    if len(points) >= 3:
+        coords = []
+        for p in points:
+            # 同时接受 QPoint（有 x()/y()）与 (x, y) 元组，便于自测直传。
+            if hasattr(p, "x") and callable(p.x):
+                coords.append((int(round(p.x())), int(round(p.y()))))
+            else:
+                coords.append((int(round(p[0])), int(round(p[1]))))
+        pts = np.array(coords, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(mask, [pts], 255)
+    return mask
+
+
+def _contour_fit(preview: np.ndarray, outline: np.ndarray) -> float:
+    """候选选区与用户轮廓的形状贴合度（0~1）= 0.6*交并比 + 0.4*覆盖率。"""
+    fg = preview > 0
+    ol = outline > 0
+    inter = np.count_nonzero(fg & ol)
+    union = np.count_nonzero(fg | ol)
+    iou = inter / union if union else 0.0
+    ol_area = np.count_nonzero(ol)
+    cover = inter / ol_area if ol_area else 0.0
+    return 0.6 * iou + 0.4 * cover
+
+
+def _edge_quality(preview: np.ndarray, bgr: np.ndarray) -> float:
+    """边界质量（0~1）：候选边缘落在图像真实边缘（梯度大）上的程度。
+
+    这是区分 AI 与 GrabCut 的关键——GrabCut 从用户轮廓初始化，形状天然
+    贴合轮廓，但其边缘常常停在纯色背景里；AI 边缘贴在物体真实边界上。
+    用全图梯度分位数归一化，避免明暗不同的图之间尺度漂移。
+    """
+    edge = mask_edge(preview) > 0
+    if not np.any(edge):
+        return 0.0
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    edge_mag = mag[edge]
+    if edge_mag.size == 0:
+        return 0.0
+    # 用边界像素自身的梯度分布归一化：边界落真实边缘上时，边界梯度之间
+    # 差异小、均值接近其高分位；落在纯色里时均值远低于整体高分位。
+    hi = float(np.percentile(edge_mag, 90))
+    if hi < 1e-6:
+        return 0.0
+    return float(min(1.0, float(np.mean(edge_mag)) / hi))
+
+
+def guide_by_outline(img: QImage, outline_mask: np.ndarray,
+                     ai_result=None, iters: int = 4):
+    """人工辅助识别主体：在用户描的轮廓里，AI 与 GrabCut 都算，取贴合度更高者。
+
+    outline_mask 是 0/255 的闭合轮廓填充掩码（见 outline_to_mask）。
+    ai_result 为可选 (soft, preview)（来自 ai_matting.segment）；传 None 或
+    模型不可用时只用 GrabCut，保证功能不中断。
+
+    返回 ``(preview, soft, gc, engine)``：engine 为 "ai" 或 "grabcut"，标明
+    最终采用哪条路径；soft 为连续 alpha（AI）或二值 alpha（GrabCut）；gc 为
+    GrabCut 掩码（仅 GrabCut 路径非 None）。轮廓无效或两条路径都失败返回 None。
+    """
+    arr = qimage_to_bgra(img)
+    h, w = arr.shape[:2]
+    ol = np.asarray(outline_mask, dtype=np.uint8)
+    if ol.shape != (h, w):
+        return None
+    ol = np.where(ol > 0, 255, 0).astype(np.uint8)
+    if np.count_nonzero(ol) < max(40, int(h * w * 0.001)):
+        return None
+    bgr = np.ascontiguousarray(arr[:, :, :3])
+
+    # GrabCut 先验：轮廓内=可能前景，轮廓外=背景，外扩环带=过渡。
+    # VA54.8：不再设任何「确定前景」。实测原先把内缩核心强制设为 GC_FGD
+    # 会把轮廓里包进的背景孔洞（如羊角卷曲中间的空隙）也锁成主体；
+    # 只给可能前景、让 GrabCut 按颜色自己判别，方块与带孔环都能正确分开。
+    ring = cv2.dilate(ol, np.ones((15, 15), np.uint8))
+    gc = np.full((h, w), cv2.GC_BGD, dtype=np.uint8)
+    gc[ring > 0] = cv2.GC_PR_BGD
+    gc[ol > 0] = cv2.GC_PR_FGD
+    gc_res = _grab_cut(bgr, gc, None, iters)
+    gc_prev = _preview_of(gc_res) if gc_res is not None else None
+    # 兜底：GrabCut 若把前景全判没了，用轮廓本身作为该分支的选区。
+    if gc_prev is not None and not np.any(gc_prev):
+        gc_prev = ol.copy()
+
+    # AI 候选：在轮廓附近保留 AI 结果，给足过渡带——磁性套索吸附后轮廓
+    # 已贴边，AI 算对的边缘常会比手描轮廓外移几像素，原来的 5px 缓冲会
+    # 把正确边缘一刀切掉。放宽到约 10px，同时仍排除远处背景。
+    ai_prev = None
+    ai_soft = None
+    if ai_result is not None:
+        s, ap = ai_result
+        if getattr(s, "shape", None) == (h, w) and getattr(ap, "shape", None) == (h, w):
+            keep = cv2.dilate(ol, np.ones((21, 21), np.uint8)) > 0
+            ai_soft = np.where(keep, np.asarray(s, dtype=np.uint8), 0).astype(np.uint8)
+            ai_prev = np.where(keep & (np.asarray(ap) > 0), 255, 0).astype(np.uint8)
+            if not np.any(ai_prev):
+                ai_prev = None
+                ai_soft = None
+
+    if gc_prev is None and ai_prev is None:
+        return None
+
+    # 综合评分 = 0.65*边界质量 + 0.35*轮廓贴合。边界权重更高，因为那是 AI
+    # 相对 GrabCut 的真正优势；轮廓贴合保证结果留在用户指定的区域里。
+    # 打平时优先 AI（连续软边通常更细腻）。
+    def score(prev):
+        return (0.65 * _edge_quality(prev, bgr)
+                + 0.35 * _contour_fit(prev, ol)) if prev is not None else -1.0
+
+    score_gc = score(gc_prev)
+    score_ai = score(ai_prev)
+    if score_ai >= score_gc and ai_prev is not None:
+        return ai_prev, ai_soft, None, "ai"
+    return gc_prev, np.where(gc_prev > 0, 255, 0).astype(np.uint8), gc_res, "grabcut"
+
+
+def boolean_select(preview: np.ndarray, outline: np.ndarray, op: str,
+                   soft: np.ndarray | None = None):
+    """VA54.9：把 AI 识别结果与用户另画的独立范围做布尔运算。
+
+    preview 是当前选区（0/255，来自 AI 识别）；outline 是用户另画的闭合
+    范围（0/255，outline_to_mask 的输出）；op 为 "intersect" 或 "union"：
+      * intersect（取交集）：只保留两处都为前景的部分 → 修掉 AI 多圈的背景；
+      * union（取并集）：任一处为前景即保留 → 补回 AI 漏掉的主体。
+
+    soft 是可选的 AI 连续 alpha：传入时按同样规则做布尔（交集用逐点最小值、
+    并集用逐点最大值），保留原有软边；不传时用二值选区当 soft。
+
+    返回 (new_preview, new_soft)。
+    """
+    a = np.where(np.asarray(preview, dtype=np.uint8) > 0, 255, 0).astype(np.uint8)
+    b = np.where(np.asarray(outline, dtype=np.uint8) > 0, 255, 0).astype(np.uint8)
+    if a.shape != b.shape:
+        b = cv2.resize(b, (a.shape[1], a.shape[0]),
+                       interpolation=cv2.INTER_NEAREST)
+    if op == "intersect":
+        new_prev = cv2.bitwise_and(a, b)
+    elif op == "union":
+        new_prev = cv2.bitwise_or(a, b)
+    else:
+        return a, (None if soft is None else np.asarray(soft, dtype=np.uint8).copy())
+    if soft is not None:
+        s = np.asarray(soft, dtype=np.uint8)
+        if s.shape != a.shape:
+            s = cv2.resize(s, (a.shape[1], a.shape[0]),
+                           interpolation=cv2.INTER_LINEAR)
+        if op == "intersect":
+            new_soft = cv2.bitwise_and(s, b)
+        else:
+            new_soft = cv2.bitwise_or(s, b)
+    else:
+        new_soft = new_prev.copy()
+    return new_prev, new_soft
 
 
 def apply_soft_alpha(img: QImage, soft: np.ndarray) -> QImage:

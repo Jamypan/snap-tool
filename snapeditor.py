@@ -1846,6 +1846,29 @@ class StylePanel(QWidget):
         self._matte_hint.setWordWrap(True)
         root.addWidget(self._matte_hint)
         self._matte_redo_btn = _button("重新识别", "matte_redo", True, "active")
+        # VA54.8：磁性套索——轮廓自动吸附到真实边界，再 AI/GrabCut 取优
+        self._matte_guide_btn = _button("磁性套索辅助识别", "matte_guide", True, "active")
+        self._matte_guide_hint = QLabel(t(
+            "自动识别不准时，点此按钮后在主体边缘点一下定起点，移动鼠标"
+            "轮廓会自动吸附；点错了按退格键撤销，点回起点即完成识别。"))
+        self._matte_guide_hint.setWordWrap(True)
+        root.addWidget(self._matte_guide_hint)
+        self._matte_engine_label = QLabel("")
+        self._matte_engine_label.setWordWrap(True)
+        root.addWidget(self._matte_engine_label)
+        # VA54.9：布尔后处理——识别范围偏大/偏小时，另画一圈取交集或并集
+        self._matte_bool_label = QLabel(t("范围修正 · 若主体识别偏大或偏小，另画一圈修正："))
+        self._matte_bool_label.setWordWrap(True)
+        root.addWidget(self._matte_bool_label)
+        self._matte_bool_intersect_btn = _button(
+            "取交集·只留圈内", "matte_bool_intersect", True, "active")
+        self._matte_bool_union_btn = _button(
+            "取并集·补进圈内", "matte_bool_union", True, "active")
+        self._matte_bool_hint = QLabel(t(
+            "取交集：只保留识别结果与新圈重叠的部分，修掉多圈的背景；"
+            "取并集：把新圈内的部分补进主体，补回漏掉的区域。画法同磁性套索。"))
+        self._matte_bool_hint.setWordWrap(True)
+        root.addWidget(self._matte_bool_hint)
         self._matte_keep_btn = _button("加入主体", "matte_brush", "keep", "active")
         self._matte_erase_btn = _button("从主体剔除", "matte_brush", "erase", "active")
         self._matte_size_label, self._matte_size_slider = _slider(
@@ -1909,7 +1932,11 @@ class StylePanel(QWidget):
         ] + list(self._clip_shape_btns.values())
         self._matte_only = [
             self._matte_section, self._matte_step1, self._matte_hint,
-            self._matte_redo_btn, self._matte_keep_btn, self._matte_erase_btn,
+            self._matte_redo_btn, self._matte_guide_btn,
+            self._matte_guide_hint, self._matte_engine_label,
+            self._matte_bool_label, self._matte_bool_intersect_btn,
+            self._matte_bool_union_btn, self._matte_bool_hint,
+            self._matte_keep_btn, self._matte_erase_btn,
             self._matte_size_label, self._matte_size_slider,
             self._matte_auto_btn,
             self._matte_step2,
@@ -2042,6 +2069,18 @@ class StylePanel(QWidget):
             t("已用本机 AI 识别主体并高亮边缘（离线）。用笔刷在图上标记："
               "绿色补充进主体，红色从主体剔除，边画边更新。"))
         self._matte_redo_btn.setText(t("重新识别"))
+        self._matte_guide_btn.setText(t("磁性套索辅助识别"))
+        self._matte_guide_hint.setText(t(
+            "自动识别不准时，点此按钮后在主体边缘点一下定起点，移动鼠标"
+            "轮廓会自动吸附；点错了按退格键撤销，点回起点即完成识别。"))
+        if getattr(self, "_matte_engine_shown", ""):
+            self.set_matte_engine(self._matte_engine_shown)
+        self._matte_bool_label.setText(t("范围修正 · 若主体识别偏大或偏小，另画一圈修正："))
+        self._matte_bool_intersect_btn.setText(t("取交集·只留圈内"))
+        self._matte_bool_union_btn.setText(t("取并集·补进圈内"))
+        self._matte_bool_hint.setText(t(
+            "取交集：只保留识别结果与新圈重叠的部分，修掉多圈的背景；"
+            "取并集：把新圈内的部分补进主体，补回漏掉的区域。画法同磁性套索。"))
         self._matte_auto_btn.setText(t("执行抠图"))
         self._matte_step2.setText(t("第二步 · 手动修正"))
         # 笔刷按钮文案随阶段变化（一阶段加选/减选，二阶段保留/擦除）
@@ -2065,6 +2104,23 @@ class StylePanel(QWidget):
         else:
             self._matte_keep_btn.setText(t("加入主体"))
             self._matte_erase_btn.setText(t("从主体剔除"))
+        # 磁性套索辅助 / 布尔范围修正只在第一阶段有效。
+        for w in (self._matte_guide_btn, self._matte_guide_hint,
+                  self._matte_engine_label, self._matte_bool_label,
+                  self._matte_bool_intersect_btn, self._matte_bool_union_btn,
+                  self._matte_bool_hint):
+            w.setVisible(not active)
+
+    def set_matte_engine(self, engine: str) -> None:
+        """VA54.9：识别/布尔后显示结果来源，让用户知道选区怎么来的。"""
+        self._matte_engine_shown = engine
+        name = {
+            "ai": t("本机 AI"), "grabcut": t("轮廓识别"),
+            "bool_intersect": t("取交集·只留圈内"),
+            "bool_union": t("取并集·补进圈内"),
+        }.get(engine, "")
+        self._matte_engine_label.setText(
+            (t("本次识别：") + name) if name else "")
 
     def _emit(self, key: str, value) -> None:
         self.style_changed.emit({key: value})
@@ -2252,6 +2308,9 @@ class StylePanel(QWidget):
             w.setVisible(show_clip)
         for w in self._matte_only:
             w.setVisible(show_matte)
+        if show_matte:
+            # 上面刚把整组设为可见，这里再按阶段更新笔刷按钮文案。
+            self.set_matte_stage(getattr(self, "_matte_stage2", False))
         # 删除按钮只在有选中标注时出现；裁剪 / 抠图工具下不显示，
         # 避免误删作为裁剪依据的封闭区域。
         self._delete_btn.setVisible(shape is not None
