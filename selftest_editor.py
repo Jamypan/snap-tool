@@ -5927,7 +5927,7 @@ def test_v38_layout_redesign() -> None:
 
     # AJ1 v39：普通窗口、不再贴底悬浮
     # v47：移除「打开保存目录 / 默认截图模式 / 命令行参数」三行
-    # v53.2：授权与升级并入「关于」，主面板共 12 行
+    # v53.2：授权与升级并入「关于」；VA55.0 新增「打开图片」，主面板共 13 行
     # v52：主窗口改为顶部 Tab + QStackedWidget，第 0 页截图、第 1 页录屏
     ok_aj1 = (
         not bool(mw.windowFlags() & Qt.FramelessWindowHint)
@@ -5937,7 +5937,7 @@ def test_v38_layout_redesign() -> None:
         and mw._stack.widget(1) is mw._record_panel
         and mw.current_tab() == "shot"
         and mw._panel.isVisible()
-        and len(mw._panel._rows) == 12
+        and len(mw._panel._rows) == 13
     )
     record("AJ1 主窗口=两列命令面板(普通窗口)", ok_aj1,
            f"central={type(mw.centralWidget()).__name__} rows={len(mw._panel._rows)}")
@@ -6146,13 +6146,13 @@ def test_v38_layout_redesign() -> None:
             if b is w:
                 order2.append(k)
     ok_aj14 = (
-        order2[:12] == ["select", "rect", "ellipse", "polygon", "bool",
-                        "clip", "matte", "arrow", "line", "pen", "mosaic",
-                        "text"]
-        and order2[12:] == ["撤销"]
+        order2[:13] == ["select", "rect", "ellipse", "polygon", "bool",
+                        "clip", "matte", "heal", "arrow", "line", "pen",
+                        "mosaic", "text"]
+        and order2[13:] == ["撤销"]
         and dock._buttons["select"].isChecked()
     )
-    record("AJ14 Dock = 选择+bool组+10工具+撤销", ok_aj14, f"order={order2}")
+    record("AJ14 Dock = 选择+bool组+11工具+撤销", ok_aj14, f"order={order2}")
 
     # AJ15 顶部按钮取代 ☰；重复命令已从菜单移除；变换/放缩平铺成独立按钮（v45）
     top_keys = set(ed._top_buttons)
@@ -6365,8 +6365,9 @@ def test_v40_icon_bar_round_text_and_table_copy() -> None:
     # AL1 顶部按钮与 Dock 同款：38×38 纯图标、无文字、居中靠 stretch
     keys = set(ed._top_buttons)
     ok_al1 = (
-        keys == {"copy", "save", "pin", "ocr", "cw", "ccw", "flip_h", "flip_v",
-                 "zoom_in", "zoom_out", "zoom_actual", "zoom_fit"}
+        keys == {"open", "copy", "save", "pin", "ocr", "cw", "ccw",
+                 "flip_h", "flip_v", "zoom_in", "zoom_out", "zoom_actual",
+                 "zoom_fit"}
         and all(not b.text() and not b.icon().isNull()
                 and b.width() == 38 and b.height() == 38
                 for b in ed._top_buttons.values())
@@ -6694,7 +6695,7 @@ def test_v42_confirm_at_cursor_and_top_dock() -> None:
         and td.styleSheet() == bd.styleSheet()
         and td.height() == bd.height() == 52
         and td.width() > 0
-        and len(ed._top_buttons) == 12
+        and len(ed._top_buttons) == 13
         and all(b.parent() is td and b.width() == 38 and b.height() == 38
                 for b in ed._top_buttons.values())
     )
@@ -6910,7 +6911,7 @@ def test_v45_flat_top_buttons_and_zoom_fit() -> None:
     ed.show()
     app.processEvents()
 
-    # AQ1 布局顺序：三组共 12 个按钮，组间 2 条分隔线（下拉合并已拆开）
+    # AQ1 布局顺序：三组共 13 个按钮（VA55.0 最前加「打开」），组间 2 条分隔线
     lay = ed._top_dock.layout()
     order, seps = [], 0
     for i in range(lay.count()):
@@ -6922,10 +6923,10 @@ def test_v45_flat_top_buttons_and_zoom_fit() -> None:
             order.append(hit[0])
         else:
             seps += 1
-    expect = ["copy", "save", "pin", "ocr", "cw", "ccw", "flip_h", "flip_v",
-              "zoom_in", "zoom_out", "zoom_actual", "zoom_fit"]
+    expect = ["open", "copy", "save", "pin", "ocr", "cw", "ccw",
+              "flip_h", "flip_v", "zoom_in", "zoom_out", "zoom_actual", "zoom_fit"]
     ok_aq1 = order == expect and seps == 2
-    record("AQ1 顶部12个按钮按三组平铺 + 2条分隔线", ok_aq1,
+    record("AQ1 顶部13个按钮按三组平铺 + 2条分隔线", ok_aq1,
            f"order={order} seps={seps}")
 
     # AQ2 全部同款 38×38 纯图标；下拉按钮与两个下拉菜单方法已删除
@@ -6943,9 +6944,9 @@ def test_v45_flat_top_buttons_and_zoom_fit() -> None:
     # AQ3 左右/上下镜像金色 PRO；顺旋/逆旋/放缩四键保持基础
     pro = {k: ed._top_buttons[k].property("pro") for k in expect}
     ok_aq3 = (
-        pro == {"copy": False, "save": False, "pin": True, "ocr": True,
-                "cw": False, "ccw": False, "flip_h": True, "flip_v": True,
-                "zoom_in": False, "zoom_out": False,
+        pro == {"open": False, "copy": False, "save": False, "pin": True,
+                "ocr": True, "cw": False, "ccw": False, "flip_h": True,
+                "flip_v": True, "zoom_in": False, "zoom_out": False,
                 "zoom_actual": False, "zoom_fit": False}
         and "#e8a33d" in ed._top_buttons["flip_h"].styleSheet()
         and "#e8a33d" in ed._top_buttons["flip_v"].styleSheet()
@@ -7218,9 +7219,9 @@ def test_v47_default_split_rows() -> None:
     record("AS3 高亮与选中态独占且一起移动", ok_as3,
            f"{hl}/{sel} -> {hl2}/{sel2}")
 
-    # AS4 左列 6 行、右列 5 行；滚动长截图不分栏，右侧只留箭头
+    # AS4 左列 7 行（VA55.0 加「打开图片」）、右列 6 行；滚动长截图不分栏，右侧只留箭头
     left_keys = ("mode_rect", "mode_window", "mode_fullscreen", "long_capture",
-                 "ocr", "pin_clipboard")
+                 "open_image", "ocr", "pin_clipboard")
     right_keys = ("hotkey", "pin_hotkey", "language", "pen_smooth",
                   "help_help", "about")
     gone = [k for k in ("dir", "default_mode", "help_cli", "upgrade")
@@ -7228,12 +7229,12 @@ def test_v47_default_split_rows() -> None:
     long_row = panel._rows["long_capture"]
     ok_as4 = (
         all(k in panel._rows for k in left_keys + right_keys)
-        and len(panel._rows) == 12 and not gone
+        and len(panel._rows) == 13 and not gone
         and long_row.picker() is None
         and not long_row.key_label.isHidden()
         and not long_row.key_label.pixmap().isNull()
     )
-    record("AS4 两列各6行、删掉3行、长截图只留箭头", ok_as4,
+    record("AS4 左7右6行、删掉3行、长截图只留箭头", ok_as4,
            f"rows={len(panel._rows)} gone={gone} arrow={not long_row.key_label.pixmap().isNull()}")
 
     # AS5 「默认方式」列标题正对下方窄条（中心对齐）
@@ -7422,7 +7423,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA54.9", APP_VERSION == "VA54.9", APP_VERSION)
+    record("AV1 版本号常量为 VA56.0-AI", APP_VERSION == "VA56.0-AI", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 
@@ -8622,10 +8623,10 @@ def test_v54_shape_clip_matting() -> None:
     record("V1 多边形字段带默认值，兼容旧构造",
            s0.closed is True and s0.smooth_flags == [] and s0.curved_edges == {})
 
-    # V2 工具落点：多边形紧跟椭圆，裁剪 / 抠图为高级工具
+    # V2 工具落点：多边形紧跟椭圆，裁剪 / 抠图 / 修复画笔为高级工具
     v2 = ("polygon" in [k for k, _ in TOOLS]
-          and [k for k, _ in PRO_TOOLS] == ["clip", "matte"])
-    record("V2 多边形与两个高级工具已注册", v2,
+          and [k for k, _ in PRO_TOOLS] == ["clip", "matte", "heal"])
+    record("V2 多边形与三个高级工具已注册", v2,
            f"tools={[k for k,_ in TOOLS]} pro={[k for k,_ in PRO_TOOLS]}")
 
     # V3 绘制不抛异常；curved_edges 写入后路径含曲线段
@@ -8789,7 +8790,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA54.9", APP_VERSION == "VA54.9", APP_VERSION)
+    record("V13 版本号为 VA56.0-AI", APP_VERSION == "VA56.0-AI", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile
@@ -9704,8 +9705,10 @@ def test_v550_hybrid_edge_and_bool_range() -> None:
     ok1c = bool(float(flat_color.max()) < 1e-6
                 and flat_hybrid[150, 100] > 0.1
                 and flat_hybrid[150, 150] < 0.05)
-    ok1d = bool(np.array_equal(matting.build_edge_map(img),
-                               matting.build_edge_map(img, ai_soft=None)))
+    # OpenCV 多线程下 Sobel 结果可能有 1 ulp 抖动，用容差比较而不是逐位相等
+    ok1d = bool(np.allclose(matting.build_edge_map(img),
+                            matting.build_edge_map(img, ai_soft=None),
+                            atol=1e-6))
 
     # 2) 布尔函数：交集只留重叠，并集合并两处；软边同步做布尔
     prev = np.zeros((sz, sz), np.uint8)
@@ -9803,6 +9806,831 @@ def test_v550_hybrid_edge_and_bool_range() -> None:
            f"面板={ok5}/{ok5b} 八语言={ok6}")
 
 
+def test_v551_heal_brush() -> None:
+    """V551：修复画笔——涂抹红色遮罩 / cv2.inpaint 修复 / 撤销 / 连续修复 / 提示 / 八语言。"""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QPointF, Qt, QEvent
+    from PySide6.QtGui import QImage, QMouseEvent
+    from snap_editor import Canvas
+    from snapeditor import (
+        StylePanel, PRO_TOOLS, HEAL_HINT, HEAL_MSG_EMPTY, HEAL_MSG_OK,
+        HEAL_MSG_LARGE, HEAL_MSG_FAIL, HEAL_MSG_CLEARED,
+    )
+    import retouch
+    from i18n import t
+    from i18n_data import _ROWS
+
+    sz = 120
+    img = QImage(sz, sz, QImage.Format_ARGB32)
+    img.fill(0xff404040)
+    arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    # 水印：中间一块红色方块（BGRA 顺序：B=0 G=0 R=255）
+    arr[50:70, 50:70, :3] = (0, 0, 255)
+
+    # 1) 纯函数：掩码内被修补、掩码外不变；空掩码/全图掩码返回 None
+    mask = np.zeros((sz, sz), dtype=np.uint8)
+    mask[48:72, 48:72] = 255
+    res = retouch.inpaint_mask(img, mask, "telea")
+    ok1 = res is not None and res.size() == img.size()
+    ok1b = ok1c = False
+    if ok1:
+        rarr = np.frombuffer(res.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+        c = rarr[60, 60, :3].astype(int)
+        ok1b = bool(c[2] < 150 and c[0] < 150 and c[1] < 150)  # 红色已褪成背景色
+        ok1c = bool(np.array_equal(rarr[5, 5, :3], arr[5, 5, :3]))
+    ok1d = bool(
+        retouch.inpaint_mask(img, np.zeros((sz, sz), np.uint8)) is None
+        and retouch.inpaint_mask(img, np.full((sz, sz), 255, np.uint8)) is None)
+    ok1e = bool(retouch.inpaint_mask(img, mask, "ns") is not None)
+    ok1f = abs(retouch.mask_ratio(mask) - (24 * 24) / (sz * sz)) < 1e-6
+
+    # 2) 画布：进入修复画笔 → 涂抹显示红色半透明遮罩 → 去除 → 撤销 → 连续修复
+    cv = Canvas(QImage(img), [])
+    cv.resize(600, 600)
+    cv.show()
+    QApplication.processEvents()
+    cv._set_tool("heal")
+    QApplication.processEvents()
+    ok2a = bool(cv._tool == "heal" and cv.style_panel.isVisible())
+
+    def me(kind, ip, button=Qt.LeftButton, buttons=Qt.NoButton):
+        s = cv._to_screen(ip)
+        return QMouseEvent(kind, QPointF(s.x(), s.y()), button, buttons,
+                           Qt.NoModifier)
+
+    p0, p1 = QPoint(56, 60), QPoint(64, 60)
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, p0))
+    cv.mouseMoveEvent(me(QEvent.MouseMove, p1, Qt.NoButton, Qt.LeftButton))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, p1))
+    QApplication.processEvents()
+    ok2b = bool(cv._heal_mask is not None and cv._heal_mask[60, 60] == 255
+                and cv._heal_has_mask and cv._heal_overlay is not None
+                and tuple(int(v) for v in cv._heal_overlay_view[60, 60])
+                == (0, 0, 255, 110)
+                and cv._mode == "idle")
+    # 悬停（不按键）不涂抹，只更新笔刷提示圈
+    before_hit = int((cv._heal_mask > 0).sum())
+    cv.mouseMoveEvent(me(QEvent.MouseMove, QPoint(10, 10), Qt.NoButton, Qt.NoButton))
+    ok2c = bool(int((cv._heal_mask > 0).sum()) == before_hit
+                and cv._heal_cursor == QPoint(10, 10))
+
+    applied = cv.apply_heal()
+    QApplication.processEvents()
+    aarr = np.frombuffer(cv.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    c2 = aarr[60, 60, :3].astype(int)
+    ok2d = bool(applied and c2[2] < 150 and cv._heal_mask is None
+                and cv._heal_overlay is None and not cv._heal_has_mask
+                and cv.style_panel.isVisible()
+                and t(HEAL_MSG_OK) in cv.style_panel._heal_tip.text())
+    # 撤销：底图恢复为红色水印，面板仍在
+    cv.undo()
+    QApplication.processEvents()
+    uarr = np.frombuffer(cv.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)
+    u = uarr[60, 60, :3].astype(int)
+    ok2e = bool(u[2] > 200 and u[0] < 50 and cv.style_panel.isVisible()
+                and cv._heal_mask is None)
+
+    # 连续第二次修复仍然有效
+    cv.mousePressEvent(me(QEvent.MouseButtonPress, p0))
+    cv.mouseReleaseEvent(me(QEvent.MouseButtonRelease, p0))
+    applied2 = cv.apply_heal()
+    a2 = np.frombuffer(cv.base.bits(), dtype=np.uint8).reshape(sz, sz, 4)[60, 60, :3].astype(int)
+    ok2f = bool(applied2 and a2[2] < 150
+                and sum(1 for op in cv._op_stack if op == "transform") == 1)
+
+    # 3) 无涂抹 → 提示先涂抹；涂抹过大 → 范围过大提示；清除遮罩提示
+    cv._set_tool("heal")  # 重新进入会清空遮罩
+    cv._heal_set_status("")
+    ok3a = bool(cv.apply_heal() is False
+                and cv.style_panel._heal_tip.text() == t(HEAL_MSG_EMPTY))
+    cv._heal_ensure_overlay()
+    cv._heal_mask[5:115, 5:115] = 255
+    cv._heal_has_mask = True
+    big = cv.apply_heal()
+    ok3b = bool(big and cv.style_panel._heal_tip.text() == t(HEAL_MSG_LARGE))
+    cv._heal_ensure_overlay()
+    cv._heal_mask[10, 10] = 255
+    cv._heal_has_mask = True
+    cv._apply_style({"heal_clear": True})
+    ok3c = bool(cv._heal_mask is None
+                and cv.style_panel._heal_tip.text() == t(HEAL_MSG_CLEARED))
+
+    # 4) 面板：heal 工具显示修复控件、隐藏抠图控件；脱离后反过来
+    sp = StylePanel()
+    defaults = {"color": None}
+    sp.set_state(None, defaults, tool="heal")
+    ok4a = bool(not sp._heal_apply_btn.isHidden()
+                and not sp._heal_clear_btn.isHidden()
+                and not sp._heal_size_slider.isHidden()
+                and sp._matte_redo_btn.isHidden())
+    sp.set_state(None, defaults, tool="matte")
+    ok4b = bool(sp._heal_apply_btn.isHidden()
+                and not sp._matte_redo_btn.isHidden())
+    sp.set_state(None, defaults, tool="select")
+    ok4c = bool(sp._heal_apply_btn.isHidden())
+    sp.set_heal_status(HEAL_MSG_FAIL)
+    ok4d = bool(sp._heal_tip.text() == t(HEAL_MSG_FAIL))
+    sp.set_heal_status("")
+    ok4e = bool(sp._heal_tip.text() == "")
+    ok4f = bool(("heal", "修复画笔") in PRO_TOOLS)
+
+    # 5) 八语言词条完整
+    keys = ("修复画笔", HEAL_HINT, "涂抹大小", "修复算法", "去除涂抹区域",
+            "清除涂抹", HEAL_MSG_EMPTY, HEAL_MSG_OK, HEAL_MSG_LARGE,
+            HEAL_MSG_FAIL, HEAL_MSG_CLEARED)
+    ok5 = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k])
+              for k in keys)
+
+    record("V551 修复画笔（涂抹遮罩/inpaint修复/撤销/连续/提示/面板/八语言）",
+           all([ok1, ok1b, ok1c, ok1d, ok1e, ok1f, ok2a, ok2b, ok2c,
+                ok2d, ok2e, ok2f, ok3a, ok3b, ok3c, ok4a, ok4b, ok4c,
+                ok4d, ok4e, ok4f, ok5]),
+           f"修复={ok1}/{ok1b}/{ok1c} 异常={ok1d} NS={ok1e} 占比={ok1f} "
+           f"画布={ok2a}/{ok2b}/{ok2c} 应用={ok2d} 撤销={ok2e} 连续={ok2f} "
+           f"提示={ok3a}/{ok3b}/{ok3c} 面板={ok4a}/{ok4b}/{ok4c}/{ok4d}/{ok4e} "
+           f"PRO={ok4f} 八语言={ok5}")
+
+
+def test_v552_open_image_file() -> None:
+    """V552：打开本机图片——读取文件 / 三个入口 / 面板与菜单 / 八语言。"""
+    import sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication
+
+    import snap
+    from hotkeys import Hotkey
+    from i18n_data import _ROWS
+    from snap_editor import EditorWindow
+    from snapui import MainWindow, make_icon
+
+    print("\n--- V552: 打开本机图片（抠图 / 去水印入口）---")
+    app = QApplication.instance() or QApplication(sys.argv)
+    src_snap = Path(__file__).with_name("snap.py").read_text(encoding="utf-8")
+    src_ed = Path(__file__).with_name("snap_editor.py").read_text(encoding="utf-8")
+    src_sd = Path(__file__).with_name("snapeditor.py").read_text(encoding="utf-8")
+
+    # 1) 读取本机 PNG 成功（转 ARGB32）；损坏 / 不存在的文件返回空图
+    with TemporaryDirectory(prefix="snaptool-open-") as td:
+        png = Path(td) / "sample.png"
+        src = QImage(96, 64, QImage.Format_ARGB32)
+        src.fill(QColor("#3366cc"))
+        ok_save = src.save(str(png), "PNG")
+        loaded = snap.load_image_file(str(png))
+        ok1 = (ok_save and not loaded.isNull()
+               and loaded.size() == src.size()
+               and loaded.format() == QImage.Format_ARGB32
+               and QColor(loaded.pixel(10, 10)).blue() > 150)
+        bad = Path(td) / "broken.png"
+        bad.write_bytes(b"not an image")
+        ok1b = (snap.load_image_file(str(bad)).isNull()
+                and snap.load_image_file(str(Path(td) / "missing.png")).isNull())
+
+        # 2) App.open_image_path：载入图片 → 隐藏主窗口 → 交给 _open_editor
+        class _FakeMain:
+            def __init__(self) -> None:
+                self.hidden = False
+
+            def isVisible(self) -> bool:
+                return True
+
+            def hide(self) -> None:
+                self.hidden = True
+
+        class _FakeApp:
+            def __init__(self) -> None:
+                self.main_window = _FakeMain()
+                self.got = None
+
+            def _open_editor(self, img, shapes) -> None:
+                self.got = (img, shapes)
+
+        fake = _FakeApp()
+        ok2 = snap.App.open_image_path(fake, str(png)) is True
+        ok2b = (ok2 and fake.got is not None
+                and not fake.got[0].isNull()
+                and fake.got[1] == []
+                and fake.main_window.hidden)
+
+    # 3) 编辑器顶栏「打开」按钮、Ctrl+O 菜单项与 open_requested 信号
+    img = make_image(240, 160)
+    ed = EditorWindow(img, [], None)
+    ed.show()
+    app.processEvents()
+    opened: list = []
+    ed.open_requested.connect(lambda: opened.append(1))
+    ed._top_buttons["open"].click()
+    file_texts = [a.text() for a in ed._menus["file"].actions()]
+    pm = ed._top_buttons["open"].grab().toImage()
+    ink = sum(1 for y in range(pm.height()) for x in range(pm.width())
+              if pm.pixelColor(x, y).alpha() > 0
+              and pm.pixelColor(x, y).red() < 200)
+    ok3 = (
+        "open" in ed._top_buttons
+        and ed._top_buttons["open"].parent() is ed._top_dock
+        and bool(opened)
+        and any("打开图片" in x for x in file_texts)
+        and ed._actions["file0"].shortcut().toString() == "Ctrl+O"
+        and ink >= 45
+    )
+
+    # 4) 主窗口命令面板行 + 文件菜单项 + open_image_requested 信号
+    with TemporaryDirectory(prefix="snaptool-open-mw-") as td:
+        mw = MainWindow(make_icon(), Hotkey(), "rect", Path(td))
+        mw.show()
+        app.processEvents()
+        hits: list = []
+        mw.open_image_requested.connect(lambda: hits.append(1))
+        row = mw._panel._rows.get("open_image")
+        row.click()
+        act = mw._actions.get("open_image")
+        ok4 = (
+            row is not None
+            and row.title_label.text() == "打开图片"
+            and bool(hits)
+            and act is not None and "打开图片" in act.text()
+            and act in mw._menus["file"].actions()
+        )
+        mw.hide()
+        mw.deleteLater()
+    ed.hide()
+    ed.deleteLater()
+
+    # 5) 主程序与编辑器接线（三入口 → 原生选图 → 载入）
+    ok5 = (
+        "open_image_requested.connect(self.open_image_dialog)" in src_snap
+        and "editor.open_requested.connect(self.open_image_dialog)" in src_snap
+        and "def open_image_dialog" in src_snap
+        and "def open_image_path" in src_snap
+        and "def ask_open_image_path" in src_snap
+        and "def load_image_file" in src_snap
+        and 'pick_file(t("打开图片")' in src_snap
+        and "open_requested = Signal()" in src_ed
+        and "self.open_requested.emit()" in src_ed
+        and 'elif name == "打开":' in src_sd
+    )
+
+    # 6) 八语言词条完整
+    keys = ("打开图片…\tCtrl+O", "打开图片", "打开图片…",
+            "选择本机图片进入编辑器 · 抠图 / 去水印", "图片文件",
+            "无法打开该图片：{path}")
+    ok6 = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k])
+              and all("{path}" in s for s in _ROWS[k])
+              for k in keys if "{path}" in k) and all(
+        k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k])
+        for k in keys if "{path}" not in k)
+
+    record("V552 打开图片（读图/三入口/顶栏按钮/面板行/八语言）",
+           all([ok1, ok1b, ok2, ok2b, ok3, ok4, ok5, ok6]),
+           f"读图={ok1}/{ok1b} 打开={ok2}/{ok2b} 顶栏={ok3} "
+           f"主窗口={ok4} 接线={ok5} 八语言={ok6}")
+
+
+def test_v553_heal_refine_quality() -> None:
+    """V553：修复画笔质量——涂抹区收紧 / 背景像素保留 / 实体兜底 / alpha 保留。"""
+    import numpy as np
+    from PySide6.QtGui import QImage
+    import retouch
+
+    szw, szh = 160, 120
+    img = QImage(szw, szh, QImage.Format_ARGB32)
+    img.fill(0xff000000)
+    arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(szh, szw, 4)
+    # 背景（BGRA：B=60 G=80 R=100）+ 半透明通道 200
+    arr[:] = (60, 80, 100, 200)
+    # 白色“水印”笔画（模拟文字：横线 + 两条竖线 + 短线）
+    arr[45:53, 35:125, :3] = (245, 245, 245)
+    arr[45:70, 55:63, :3] = (245, 245, 245)
+    arr[45:70, 95:103, :3] = (245, 245, 245)
+    arr[62:70, 75:83, :3] = (245, 245, 245)
+    # 用户涂抹：包住整行文字的宽矩形
+    mask = np.zeros((szh, szw), dtype=np.uint8)
+    mask[36:80, 26:138] = 255
+    painted_cnt = int((mask > 0).sum())
+
+    # 1) 掩码收紧：核心应明显小于涂抹面积
+    core = retouch.refine_mask(img, mask, "telea")
+    ok1 = (core is not None and core.shape == mask.shape
+           and 0 < int((core > 0).sum()) < 0.65 * painted_cnt
+           and not (core[80:, :] > 0).any()
+           and not (core[:, :26] > 0).any())
+    # 笔画中心应落在收紧掩码里
+    ok1b = bool(core is not None and core[49, 80] > 0 and core[55, 59] > 0)
+
+    # 2) 修补结果：水印笔画被去掉；涂抹区内远离笔画的背景像素保持原样；
+    #    alpha 保持不变；涂抹区外不变
+    res = retouch.inpaint_mask(img, mask, "telea")
+    ok2 = ok2b = ok2c = ok2d = False
+    if res is not None:
+        r = np.frombuffer(res.bits(), dtype=np.uint8).reshape(szh, szw, 4)
+        c = r[49, 80, :3].astype(int)
+        ok2 = bool(c.max() < 190)                       # 白色水印已去除
+        ok2b = bool(np.array_equal(r[40, 30, :3], arr[40, 30, :3]))   # 涂抹区内干净背景原样保留
+        ok2c = bool(int(r[49, 80, 3]) == 200)           # alpha 保留
+        ok2d = bool(np.array_equal(r[10, 10, :3], arr[10, 10, :3])
+                    and np.array_equal(r[80:, :, :3], arr[80:, :, :3]))
+
+    # 3) NS 算法同样有效
+    res_ns = retouch.inpaint_mask(img, mask, "ns")
+    ok3 = False
+    if res_ns is not None:
+        rn = np.frombuffer(res_ns.bits(), dtype=np.uint8).reshape(szh, szw, 4)
+        ok3 = bool(rn[49, 80, :3].astype(int).max() < 190
+                   and np.array_equal(rn[40, 30, :3], arr[40, 30, :3]))
+
+    # 4) 实体大块（整块掩码都是明显异物）：收紧无效时退回原掩码处理
+    img2 = QImage(szw, szh, QImage.Format_ARGB32)
+    img2.fill(0xff000000)
+    a2 = np.frombuffer(img2.bits(), dtype=np.uint8).reshape(szh, szw, 4)
+    a2[:] = (60, 80, 100, 255)
+    a2[40:80, 40:80, :3] = (30, 30, 200)                # 红色实心方块
+    m2 = np.zeros((szh, szw), dtype=np.uint8)
+    m2[40:80, 40:80] = 255
+    core2 = retouch.refine_mask(img2, m2, "telea")
+    out2 = retouch.inpaint_mask(img2, m2, "telea")
+    ok4 = bool(core2 is not None and int((core2 > 0).sum()) >= 0.9 * int((m2 > 0).sum()))
+    ok4b = False
+    if out2 is not None:
+        o2 = np.frombuffer(out2.bits(), dtype=np.uint8).reshape(szh, szw, 4)
+        p2 = o2[60, 60, :3].astype(int)
+        ok4b = bool(p2[2] < 150 and abs(int(p2[0]) - 60) < 25)
+
+    # 5) 细长擦除区（ROI 裁剪路径）与掩码尺寸不一致也能工作
+    m3 = np.zeros((szh // 2, szw // 2), dtype=np.uint8)  # 通过最近邻放大到原图
+    m3[20:24, 20:30] = 255
+    out3 = retouch.inpaint_mask(img, m3, "telea")
+    ok5 = bool(out3 is not None and out3.size() == img.size())
+
+    record("V553 修复画笔质量（掩码收紧/背景保留/实体兜底/alpha）",
+           all([ok1, ok1b, ok2, ok2b, ok2c, ok2d, ok3, ok4, ok4b, ok5]),
+           f"收紧={ok1}/{ok1b} 修复={ok2}/{ok2b}/{ok2c}/{ok2d} NS={ok3} "
+           f"实体={ok4}/{ok4b} 缩放掩码={ok5}")
+
+
+def test_v554_watermark_unblend() -> None:
+    """V554（VA55.1）：半透明水印反解——还原本底颜色与纹理 / 保留 alpha / 自动退回 inpaint / 画布 / 八语言。"""
+    import numpy as np
+    import cv2
+    from PySide6.QtGui import QImage
+    from snap_editor import Canvas
+    from snapeditor import StylePanel, HEAL_HINT, HEAL_MSG_UNBLEND
+    import retouch
+    import matting
+    from i18n import t, LANG
+    from i18n_data import _ROWS
+
+    W, H = 220, 150
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    bg = np.zeros((H, W, 3), np.float32)          # BGR
+    bg[..., 0] = 0.25 + 0.25 * (xx / W)
+    bg[..., 1] = 0.35 + 0.25 * (yy / H)
+    bg[..., 2] = 0.20 + 0.30 * np.sin((xx + yy) / 45.0)
+    bg[40:95, 30:90] = (0.15, 0.45, 0.75)
+    bg[55:120, 130:195] = (0.70, 0.35, 0.20)
+    rng = np.random.default_rng(7)
+    tex = rng.normal(0, 1, (H, W, 1)).astype(np.float32)
+    tex = cv2.GaussianBlur(tex, (0, 0), 0.9).reshape(H, W, 1)
+    bg = np.clip(bg + tex * 0.09, 0, 1).astype(np.float32)
+    # 白色半透明水印（α=0.45，抗锯齿软边）
+    a = np.zeros((H, W), np.float32)
+    for (y, x, h, w) in [(45, 45, 8, 80), (65, 55, 7, 40), (65, 110, 7, 55),
+                         (85, 50, 7, 75), (105, 130, 6, 45), (30, 150, 7, 55)]:
+        a[y:y + h, x:x + w] = 0.45
+    a = cv2.GaussianBlur(a, (0, 0), 0.5)
+    obs = np.clip(bg * (1 - a[..., None]) + 1.0 * a[..., None], 0, 1)
+    mask = (cv2.dilate((a > 0.02).astype(np.uint8),
+                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) * 255).astype(np.uint8)
+    bgra = np.dstack([(obs * 255 + 0.5).astype(np.uint8), np.full((H, W), 180, np.uint8)])
+    img = matting.bgra_to_qimage(bgra)
+    sel = mask > 0
+
+    # 1) 反解：自动路由到 unblend；还原底图颜色（误差远小于 inpaint）；纹理保留；alpha / 外部像素不变
+    out, how = retouch.remove_mask(img, mask, "auto")
+    ok1 = bool(out is not None and how == "unblend")
+    res = matting.qimage_to_bgra(out) if out is not None else bgra
+    resf = res[..., :3].astype(np.float32) / 255.0
+    err = np.abs(resf - bg).mean(2)
+    out_p = retouch.inpaint_mask(img, mask, "telea")
+    rf = matting.qimage_to_bgra(out_p)[..., :3].astype(np.float32) / 255.0 if out_p is not None else resf
+    err_p = np.abs(rf - bg).mean(2)
+    mae = float(err[sel].mean())
+    err95 = float(np.percentile(err[sel], 95))
+    err_max = float(err[sel].max())
+    # VA55.2 起主质量指标看 MAE/P95；色块硬边角落的个别最大值放宽到 0.25 以内
+    ok2 = bool(mae < 0.02 and err95 < 0.08 and err_max < 0.25
+               and mae * 2.5 < float(err_p[sel].mean()))
+    std_rest = float(resf.mean(2)[sel].std())
+    std_bg = float(bg.mean(2)[sel].std())
+    ok3 = bool(0.85 <= std_rest / max(std_bg, 1e-6) <= 1.15)
+    # VA55.4：允许涂抹边缘外扩 2px 清理笔画尖端；更远处像素必须不变
+    outside = ~cv2.dilate(sel.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    ok4 = bool(np.unique(res[..., 3]).tolist() == [180]
+               and np.array_equal(res[outside], bgra[outside]))
+    # 直接调 unblend_mask 与显式 inpaint 方法
+    ok5 = bool(retouch.unblend_mask(img, mask) is not None
+               and retouch.remove_mask(img, mask, "telea")[1] == "inpaint")
+
+    # 2) 非白 / 实体：自动退回 inpaint，不硬做白水印反解
+    red = QImage(120, 120, QImage.Format_ARGB32)
+    red.fill(0xff404040)
+    ra = np.frombuffer(red.bits(), dtype=np.uint8).reshape(120, 120, 4)
+    ra[50:70, 50:70, :3] = (0, 0, 255)
+    m2 = np.zeros((120, 120), np.uint8)
+    m2[48:72, 48:72] = 255
+    out_r, how_r = retouch.remove_mask(red, m2, "auto")
+    ok6 = bool(out_r is not None and how_r == "inpaint"
+               and retouch.unblend_mask(red, m2) is None)
+    if out_r is not None:
+        rc = np.frombuffer(out_r.bits(), dtype=np.uint8).reshape(120, 120, 4)[60, 60, :3].astype(int)
+        ok6 = bool(ok6 and rc.max() < 150)
+    # 空掩码 / 全图掩码：返回失败
+    ok7 = bool(retouch.unblend_mask(img, np.zeros((H, W), np.uint8)) is None
+               and retouch.remove_mask(img, np.zeros((H, W), np.uint8), "auto") == (None, "")
+               and retouch.remove_mask(img, np.full((H, W), 255, np.uint8), "auto") == (None, ""))
+
+    # 3) 画布接入：默认自动、保存 alpha、状态提示走「已还原水印下方画面」、可撤销
+    cv = Canvas(QImage(img), [])
+    cv.resize(600, 600)
+    cv.show()
+    QApplication.processEvents()
+    cv._set_tool("heal")
+    QApplication.processEvents()
+    sp = cv.style_panel
+    ok8 = bool(cv._heal_method == "auto" and sp._heal_method_combo.currentData() == "auto"
+               and sp._heal_method_combo.itemText(0) == t("自动")
+               and sp._heal_method_combo.count() == 4
+               and sp._heal_method_combo.itemData(1) == "ai")
+    cv._heal_ensure_overlay()
+    cv._heal_mask[sel] = 255
+    cv._heal_has_mask = True
+    applied = cv.apply_heal()
+    QApplication.processEvents()
+    out_base = matting.qimage_to_bgra(cv.base)
+    ok9 = bool(applied and cv.style_panel._heal_tip.text() == t(HEAL_MSG_UNBLEND)
+               and int(out_base[..., 3].min()) == 180
+               and float(np.abs(out_base[..., :3].astype(np.float32) / 255.0 - bg).mean(2)[sel].mean()) < 0.02)
+    cv.undo()
+    QApplication.processEvents()
+    ok10 = bool(np.array_equal(matting.qimage_to_bgra(cv.base)[..., :3], bgra[..., :3]))
+
+    # 4) 面板：切回修补算法时显示 inpaint 提示（旧行为保留）
+    cv._apply_style({"heal_method": "telea"})
+    ok11 = bool(cv._heal_method == "telea")
+    sp2 = StylePanel()
+    sp2.set_state(None, {"color": None}, tool="heal")
+    ok12 = bool(sp2._heal_method_combo.count() == 4
+                and sp2._heal_method_combo.itemData(0) == "auto")
+
+    # 5) 八语言
+    keys = ("自动", HEAL_HINT, HEAL_MSG_UNBLEND)
+    ok13 = all(k in _ROWS and len(_ROWS[k]) == 8 and all(_ROWS[k]) for k in keys)
+    orig = LANG.preference
+    ok14 = True
+    try:
+        for code in ("zh_TW", "en", "ja", "ko", "fr", "de", "es"):
+            LANG.set_preference(code, persist=False)
+            if sp2._heal_method_combo.itemText(0) != t("自动"):
+                ok14 = False
+            sp2.set_heal_status(HEAL_MSG_UNBLEND)
+            if sp2._heal_tip.text() != t(HEAL_MSG_UNBLEND):
+                ok14 = False
+    finally:
+        LANG.set_preference(orig, persist=False)
+
+    record("V554 水印反解（还原颜色与纹理/保留alpha/自动退回/画布/八语言）",
+           all([ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, ok11, ok12, ok13, ok14]),
+           f"路由={ok1} 还原={ok2} mae={mae:.4f} p95={err95:.4f} max={err_max:.4f} "
+           f"inpaint_mae={float(err_p[sel].mean()):.4f} "
+           f"纹理={ok3} ({std_rest:.3f}/{std_bg:.3f}) alpha不变={ok4} 显式={ok5} 兜底={ok6} "
+           f"边界={ok7} 画布={ok8}/{ok9}/{ok10} 切换={ok11}/{ok12} 八语言={ok13}/{ok14}")
+
+
+def test_v555_high_alpha_unblend() -> None:
+    """V555（VA55.2）：高不透明度（α≈0.80）白色水印反解——不再退回 inpaint、
+    清掉中性白残留与笔画毛边、保留 alpha 与涂抹区外像素、浅彩水印仍退回 inpaint。"""
+    import numpy as np
+    import cv2
+    import retouch
+    import matting
+
+    W, H = 260, 150
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    bg = np.zeros((H, W, 3), np.float32)                 # BGR
+    boundary = 104 - 0.14 * yy                            # 黑块/橙底分界
+    right = xx >= boundary
+    bg[..., 0] = np.where(right, 0.08 + 0.10 * (xx / W), 0.045 + 0.02 * (yy / H))
+    bg[..., 1] = np.where(right, 0.62 + 0.10 * (yy / H), 0.015)
+    bg[..., 2] = np.where(right, 0.86 + 0.10 * (xx / W), 0.02)
+    rng = np.random.default_rng(3)
+    bg = np.clip(bg + rng.normal(0, 0.006, bg.shape).astype(np.float32), 0, 1).astype(np.float32)
+    # 白色半透明水印 α=0.80：文字条 + 跨黑块/橙底分界的实体星形
+    a = np.zeros((H, W), np.float32)
+    for (y, x, h, w) in [(52, 140, 10, 12), (52, 160, 10, 6), (52, 172, 10, 10),
+                         (52, 188, 10, 8), (52, 204, 10, 6), (52, 216, 10, 10),
+                         (70, 140, 12, 8), (70, 154, 12, 6), (70, 166, 12, 12),
+                         (70, 186, 12, 6), (70, 198, 12, 10), (70, 214, 12, 10)]:
+        a[y:y + h, x:x + w] = 0.80
+    pts = np.array([[96, 58], [120, 62], [106, 80], [122, 96],
+                    [98, 92], [86, 104], [90, 80], [78, 66]], np.int32)
+    cv2.fillPoly(a, [pts], 0.80)
+    a = cv2.GaussianBlur(a, (0, 0), 0.45)
+    obs = np.clip(bg * (1 - a[..., None]) + 1.0 * a[..., None], 0, 1).astype(np.float32)
+    mask = (cv2.dilate((a > 0.02).astype(np.uint8),
+                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) * 255).astype(np.uint8)
+    bgra = np.dstack([(obs * 255 + 0.5).astype(np.uint8), np.full((H, W), 170, np.uint8)])
+    img = matting.bgra_to_qimage(bgra)
+    sel = mask > 0
+
+    out, how = retouch.remove_mask(img, mask, "auto")
+    res = matting.qimage_to_bgra(out) if out is not None else bgra
+    rf = res[..., :3].astype(np.float32) / 255.0
+    err = np.abs(rf - bg).mean(2)
+    wm = sel & (a > 0.2)
+    bars = wm & (xx >= 135)
+    mae = float(err[sel].mean())
+    bars_mae = float(err[bars].mean())
+    bars_max = float(err[bars].max())
+    ok1 = bool(out is not None and how == "unblend")
+    ok2 = bool(mae < 0.02 and bars_mae < 0.012 and bars_max < 0.03)
+    # 真值暗区（黑块）里不应留下白色亮斑/半透明残影
+    dark = sel & (bg.mean(2) < 0.15)
+    ok3 = bool(int((dark & (rf.mean(2) > 0.5)).sum()) == 0)
+    outside = ~cv2.dilate(sel.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    ok4 = bool(np.unique(res[..., 3]).tolist() == [170]
+               and np.array_equal(res[outside], bgra[outside]))
+    ok5 = bool(retouch.unblend_mask(img, mask) is not None)
+
+    # 浅蓝彩色水印：白水印近似方向不一致 → 自动退回 inpaint
+    bg2 = np.full((60, 80, 3), 0.8, np.float32)
+    a2 = np.zeros((60, 80), np.float32)
+    a2[20:40, 20:60] = 0.5
+    a2 = cv2.GaussianBlur(a2, (0, 0), 0.5)
+    o2 = np.clip(bg2 * (1 - a2[..., None])
+                 + np.array([1.0, 0.55, 0.2], np.float32) * a2[..., None], 0, 1)
+    m2 = (cv2.dilate((a2 > 0.02).astype(np.uint8), np.ones((7, 7), np.uint8)) * 255).astype(np.uint8)
+    b2 = np.dstack([(o2 * 255 + 0.5).astype(np.uint8), np.full((60, 80), 255, np.uint8)])
+    img2 = matting.bgra_to_qimage(b2)
+    ok6 = bool(retouch.unblend_mask(img2, m2) is None
+               and retouch.remove_mask(img2, m2, "auto")[1] == "inpaint")
+
+    record("V555 高不透明度水印反解（α≈0.80/清中性白残留/毛边/浅彩退回/alpha）",
+           all([ok1, ok2, ok3, ok4, ok5, ok6]),
+           f"路由={ok1} 还原={ok2} mae={mae:.4f} 文字区={bars_mae:.4f}/{bars_max:.4f} "
+           f"无亮斑={ok3} alpha/外部={ok4} 显式={ok5} 浅彩退回={ok6}")
+
+
+def test_v556_cross_edge_unblend() -> None:
+    """V556（VA55.3）：水印跨过黑/黄均匀双色强边界——从外围拟合边界曲线、
+    分侧重建背景，暗侧不留亮斑、亮侧不留暗影；渐变背景不误触发。"""
+    import numpy as np
+    import cv2
+    import retouch
+    import matting
+
+    H, W = 136, 298
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    curve = 129.0 - 0.43 * yy + 0.0007 * yy ** 2
+    right = xx >= curve
+    bg = np.zeros((H, W, 3), np.float32)
+    bg[..., 0] = np.where(right, 0.94 + 0.02 * (xx / W), 0.012)
+    bg[..., 1] = np.where(right, 0.66 + 0.04 * (yy / H), 0.033)
+    bg[..., 2] = np.where(right, 0.14 + 0.02 * (xx / W), 0.039)
+    rng = np.random.default_rng(11)
+    bg = np.clip(bg + rng.normal(0, 0.003, bg.shape).astype(np.float32), 0, 1).astype(np.float32)
+    a = np.zeros((H, W), np.float32)
+    for (y, x, h, w) in [(52, 140, 10, 12), (52, 160, 10, 6), (52, 172, 10, 10),
+                         (52, 188, 10, 8), (52, 204, 10, 6), (52, 216, 10, 10),
+                         (70, 140, 12, 8), (70, 154, 12, 6), (70, 166, 12, 12),
+                         (70, 186, 12, 6), (70, 198, 12, 10), (70, 214, 12, 10)]:
+        a[y:y + h, x:x + w] = 0.80
+    pts = np.array([[85, 58], [112, 62], [98, 80], [114, 96],
+                    [90, 92], [78, 104], [82, 80], [70, 66]], np.int32)
+    cv2.fillPoly(a, [pts], 0.80)
+    a = cv2.GaussianBlur(a, (0, 0), 0.45)
+    obs = np.clip(bg * (1 - a[..., None]) + a[..., None], 0, 1).astype(np.float32)
+    mask = (cv2.dilate((a > 0.02).astype(np.uint8),
+                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) * 255).astype(np.uint8)
+    sel = mask > 0
+    bgra = np.dstack([(obs * 255 + 0.5).astype(np.uint8), np.full((H, W), 170, np.uint8)])
+    out, how = retouch.remove_mask(matting.bgra_to_qimage(bgra), mask, "auto")
+    res = matting.qimage_to_bgra(out) if out is not None else bgra
+    rf = res[..., :3].astype(np.float32) / 255.0
+    err = np.abs(rf - bg).mean(2)
+    dark = sel & (xx < curve - 3)
+    yellow = sel & (xx > curve + 3)
+    mae = float(err[sel].mean())
+    dark_mae = float(err[dark].mean())
+    yellow_mae = float(err[yellow].mean())
+    ok1 = bool(out is not None and how == "unblend" and retouch._edge_aware_bg(obs, sel) is not None)
+    ok2 = bool(mae < 0.015 and dark_mae < 0.010 and yellow_mae < 0.010)
+    ok3 = bool(int((dark & (rf.mean(2) > 0.35)).sum()) == 0
+               and int((yellow & ((bg - rf).mean(2) > 0.06)).sum()) == 0)
+    outside = ~cv2.dilate(sel.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    ok4 = bool(np.unique(res[..., 3]).tolist() == [170]
+               and np.array_equal(res[outside], bgra[outside]))
+    gh, gw = 80, 120
+    gy, gx = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    grad = np.zeros((gh, gw, 3), np.float32)
+    grad[..., 0] = 0.2 + 0.5 * gx / gw
+    grad[..., 1] = 0.3 + 0.4 * gy / gh
+    grad[..., 2] = 0.4
+    gm = np.zeros((gh, gw), bool)
+    gm[30:55, 40:85] = True
+    ok5 = bool(retouch._edge_aware_bg(grad, gm) is None)
+
+    record("V556 跨双色边界水印反解（分侧背景/无亮斑暗影/渐变不误触发/alpha）",
+           all([ok1, ok2, ok3, ok4, ok5]),
+           f"边界={ok1} mae={mae:.4f} 暗侧={dark_mae:.4f} 亮侧={yellow_mae:.4f} "
+           f"无残留={ok3} alpha/外部={ok4} 无边界不误触发={ok5}")
+
+
+def test_v557_open_image_no_duplicate() -> None:
+    """V557（VA55.4）：打开图片防重复——选图框显示中 / 关闭后短时间内只弹一个框。"""
+    from pathlib import Path
+    import snap
+
+    calls: list[int] = []
+
+    class _FakeApp:
+        _open_img_busy = False
+        _last_open_img_ts = 0.0
+        editor = None
+        main_window = None
+
+    fake = _FakeApp()
+    orig = snap.ask_open_image_path
+
+    def fake_ask(expected_dir, parent):
+        calls.append(1)
+        # 模拟原生对话框显示期间又收到两次 Ctrl+O / 积压事件
+        snap.App.open_image_dialog(fake)
+        snap.App.open_image_dialog(fake)
+        return None
+
+    snap.ask_open_image_path = fake_ask
+    try:
+        snap.App.open_image_dialog(fake)
+        snap.App.open_image_dialog(fake)
+    finally:
+        snap.ask_open_image_path = orig
+    ok1 = bool(len(calls) == 1 and not fake._open_img_busy)
+    # 冷却期内再次触发仍被挡住
+    snap.App.open_image_dialog(fake)
+    ok2 = bool(len(calls) == 1)
+    # 冷却结束后可正常再次打开
+    fake._last_open_img_ts = 0.0
+    snap.ask_open_image_path = fake_ask
+    try:
+        snap.App.open_image_dialog(fake)
+    finally:
+        snap.ask_open_image_path = orig
+    ok3 = bool(len(calls) == 2 and not fake._open_img_busy)
+
+    src = Path(__file__).with_name("snap.py").read_text(encoding="utf-8")
+    ok4 = ("self._open_img_busy = False" in src
+           and "if self._open_img_busy or now - self._last_open_img_ts" in src
+           and "finally:\n            self._open_img_busy = False" in src)
+
+    record("V557 打开图片防重复弹窗（重入锁/冷却/可再次打开）",
+           all([ok1, ok2, ok3, ok4]),
+           f"重入仅1次={ok1} 冷却拦截={ok2} 之后可打开={ok3} 源码接线={ok4}")
+
+
+def test_v558_residual_tip_cleanup() -> None:
+    """V558（VA55.4）：涂抹漏掉笔画尖端/淡边时不再留残字、白点与边界黑缺口。"""
+    import numpy as np
+    import cv2
+    import retouch
+    import matting
+
+    H, W = 136, 298
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    curve = 129.0 - 0.43 * yy + 0.0007 * yy ** 2
+    right = xx >= curve
+    bg = np.zeros((H, W, 3), np.float32)
+    bg[..., 0] = np.where(right, 0.94 + 0.02 * (xx / W), 0.012)
+    bg[..., 1] = np.where(right, 0.66 + 0.04 * (yy / H), 0.033)
+    bg[..., 2] = np.where(right, 0.14 + 0.02 * (xx / W), 0.039)
+    rng = np.random.default_rng(11)
+    bg = np.clip(bg + rng.normal(0, 0.003, bg.shape), 0, 1).astype(np.float32)
+    # 白色半透明文字 + 跨边界星形（α=0.80）
+    a = np.zeros((H, W), np.float32)
+    for (y, x, h, w) in [(52, 140, 10, 12), (52, 160, 10, 6), (52, 172, 10, 10),
+                         (52, 188, 10, 8), (52, 204, 10, 6), (52, 216, 10, 10),
+                         (70, 140, 12, 8), (70, 154, 12, 6), (70, 166, 12, 12),
+                         (70, 186, 12, 6), (70, 198, 12, 10), (70, 214, 12, 10)]:
+        a[y:y + h, x:x + w] = 0.80
+    pts = np.array([[85, 58], [112, 62], [98, 80], [114, 96],
+                    [90, 92], [78, 104], [82, 80], [70, 66]], np.int32)
+    cv2.fillPoly(a, [pts], 0.80)
+    a = cv2.GaussianBlur(a, (0, 0), 0.45)
+    obs = np.clip(bg * (1 - a[..., None]) + a[..., None], 0, 1).astype(np.float32)
+    full = cv2.dilate((a > 0.02).astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) > 0
+    # 模拟用户涂抹稍紧、漏掉笔画尖端 3px
+    mask = cv2.erode(full.astype(np.uint8),
+                     cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) * 255
+    bgra = np.dstack([(obs * 255 + 0.5).astype(np.uint8),
+                      np.full((H, W), 170, np.uint8)])
+    out, how = retouch.remove_mask(matting.bgra_to_qimage(bgra), mask, "auto")
+    rf = matting.qimage_to_bgra(out)[..., :3].astype(np.float32) / 255.0 if out is not None else obs
+    err = np.abs(rf - bg).mean(2)
+    wm = full & (a > 0.2)
+    # 涂抹区及其 2px 外扩范围不留亮白残点；黄底不留暗影；黑底不留亮斑
+    zone = cv2.dilate(full.astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
+    dark = zone & (xx < curve - 3)
+    yellow = zone & (xx > curve + 3)
+    ok1 = bool(out is not None and how == "unblend")
+    core = zone & (np.abs(xx - curve) > 4)
+    ok2 = bool(float(err[wm].mean()) < 0.025
+               and int((core & (err > 0.08)).sum()) < 20)
+    ok3 = bool(int((dark & (rf.mean(2) > 0.35)).sum()) == 0
+               and int((yellow & ((bg - rf).mean(2) > 0.06)).sum()) == 0)
+    res = matting.qimage_to_bgra(out) if out is not None else bgra
+    outside = ~cv2.dilate((mask > 0).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    ok4 = bool(np.array_equal(res[..., 3], bgra[..., 3])
+               and np.array_equal(res[..., :3][outside], bgra[..., :3][outside]))
+    record("V558 漏涂笔画尖端清理（残字/白点/边界/alpha）",
+           all([ok1, ok2, ok3, ok4]),
+           f"路由={ok1} 残差={ok2} mae={err[wm].mean():.4f} 无亮斑暗影={ok3} alpha/外部={ok4}")
+
+
+def test_v559_ai_inpaint():
+    """V559（VA56.0-AI）：本机 LaMa 修补——纹理背景保细节、纯色不误触发、异步接线。"""
+    import numpy as np
+    import cv2
+    import ai_inpaint, retouch, matting
+    from snapeditor import HEAL_MSG_AI, HEAL_MSG_AI_RUNNING, StylePanel
+    from i18n import t
+    from i18n_data import LANGS, _ROWS
+
+    # 1) 模型随包资源 + spec + 八语言
+    spec_txt = open("SnapTool.spec", encoding="utf-8").read()
+    ok1 = bool(ai_inpaint.model_available() and "assets/lama_inpaint.onnx" in spec_txt)
+    keys = ("AI 智能修补", HEAL_MSG_AI_RUNNING, HEAL_MSG_AI)
+    ok1b = all(k in _ROWS and len(_ROWS[k]) == len(LANGS) and all(_ROWS[k]) for k in keys)
+
+    # 2) 合成带文字/表格线的截图 + 半透明白水印（压住文字）
+    H, W = 140, 260
+    bg = np.full((H, W, 3), 244.0, np.float32)
+    bg[:24, :] = (40.0, 52.0, 76.0)             # BGR 顶栏
+    for y in range(36, H - 10, 20):
+        cv2.line(bg, (10, y), (W - 10, y), (170, 175, 185), 1)
+    for x in (90, 180):
+        cv2.line(bg, (x, 36), (x, H - 10), (170, 175, 185), 1)
+    cv2.putText(bg, "12,480.50", (20, 60), cv2.FONT_HERSHEY_SIMPLEX,
+                0.55, (40, 40, 40), 1, cv2.LINE_AA)
+    cv2.putText(bg, "OK", (195, 60), cv2.FONT_HERSHEY_SIMPLEX,
+                0.55, (40, 120, 40), 1, cv2.LINE_AA)
+    a = np.zeros((H, W), np.float32)
+    a[42:92, 28:132] = 0.75
+    a[50:84, 118:210] = 0.75
+    obs = np.clip(bg * (1.0 - a[..., None]) + 255.0 * a[..., None], 0, 255)
+    obs_u8 = (obs + 0.5).astype(np.uint8)
+    mask = cv2.dilate((a > 0.02).astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) > 0
+    ok2 = bool(ai_inpaint.should_use_ai(obs_u8, mask)
+               and not ai_inpaint.should_use_ai(
+                   np.full((H, W, 3), 200, np.uint8), mask))
+
+    alpha_ch = np.full((H, W), 180, np.uint8)
+    bgra = np.dstack([obs_u8, alpha_ch])
+    q = matting.bgra_to_qimage(bgra)
+    out_ai, how_ai = retouch.remove_mask(q, (mask * 255).astype(np.uint8), "auto")
+    out_va, how_va = retouch.remove_mask(q, (mask * 255).astype(np.uint8), "unblend")
+    if out_ai is None or out_va is None:
+        ok3 = False
+        mae_ai = mae_va = 9.9
+    else:
+        r_ai = matting.qimage_to_bgra(out_ai)[..., :3].astype(np.float32)
+        r_va = matting.qimage_to_bgra(out_va)[..., :3].astype(np.float32)
+        e_ai = np.abs(r_ai - bg).mean(2) / 255.0
+        e_va = np.abs(r_va - bg).mean(2) / 255.0
+        mae_ai, mae_va = float(e_ai[mask].mean()), float(e_va[mask].mean())
+        outside = ~cv2.dilate(mask.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        res = matting.qimage_to_bgra(out_ai)
+        ok3 = bool(how_ai == "ai" and mae_ai < mae_va and mae_ai < 0.06
+                   and np.array_equal(res[..., 3], bgra[..., 3])
+                   and np.array_equal(res[..., :3][outside], bgra[..., :3][outside]))
+
+    # 3) 异步 UI 接线 + 下拉框选项
+    src = open("snap_editor.py", encoding="utf-8").read()
+    sp = StylePanel()
+    sp.set_state(None, {"color": None}, tool="heal")
+    cb = sp._heal_method_combo
+    ok4 = bool("_AiHealWorker" in src and "_start_heal_ai" in src
+               and cb.count() == 4 and cb.itemData(1) == "ai"
+               and cb.itemText(1) == t("AI 智能修补"))
+
+    record("V559 本机 AI 修补（纹理保细节/纯色不误触发/异步接线/八语言）",
+           all([ok1, ok1b, ok2, ok3, ok4]),
+           f"模型={ok1} 八语言={ok1b} 判据={ok2} AI={how_ai}/{mae_ai:.4f} "
+           f"反解={how_va}/{mae_va:.4f} 接线={ok4}")
+
+
 if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication
 
@@ -9886,6 +10714,15 @@ if __name__ == "__main__":
     test_v548_outline_guided_matting()
     test_v549_magnetic_lasso()
     test_v550_hybrid_edge_and_bool_range()
+    test_v551_heal_brush()
+    test_v552_open_image_file()
+    test_v553_heal_refine_quality()
+    test_v554_watermark_unblend()
+    test_v555_high_alpha_unblend()
+    test_v556_cross_edge_unblend()
+    test_v557_open_image_no_duplicate()
+    test_v558_residual_tip_cleanup()
+    test_v559_ai_inpaint()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

@@ -27,6 +27,7 @@ datas = [
     ('app.ico', '.'),                       # 运行时窗口 / 托盘图标（make_icon 读取）
     ('assets/avatar-pan.webp', 'assets'),  # 「关于」对话框里的头像
     ('assets/u2netp.onnx', 'assets'),      # VA54.2 本机 AI 抠图模型（u2netp，约 4.4MB）
+    ('assets/lama_inpaint.onnx', 'assets'),  # VA56.0-AI 本机 AI 修补模型（LaMa 量化版，约 92MB）
     # v48：技术栈 / 第三方许可从「关于」界面移出，改为随包附带的文本文件
     ('THIRD-PARTY-LICENSES.txt', '.'),
 ]
@@ -65,6 +66,7 @@ hiddenimports += [
     'onnxruntime',
     'cv2',
     'matting',
+    'retouch',
     'numpy',
     'pyclipper',
     'shapely',

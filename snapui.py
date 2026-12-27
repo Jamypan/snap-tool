@@ -66,7 +66,7 @@ from ui_theme import (
 # 常量保留简体中文：配置目录名、exe 名、自检与旧版脚本都依赖它，
 # 界面上显示的程序名统一用随语言变化的 app_name()。
 APP_NAME = "截屏助手"
-APP_VERSION = "VA54.9"       # 「关于」窗口显示的版本号；改版本只改这一处
+APP_VERSION = "VA56.0-AI"       # 「关于」窗口显示的版本号；改版本只改这一处
 # 邮箱统一在 license_core 定义，lic_ui 与 snapui 共用（避免循环导入）。
 
 # 画笔平滑度档位显示文案（key 用中文原文，走 i18n 翻译）
@@ -746,6 +746,10 @@ class CommandPanel(QWidget):
         left.addSpacing(4)
         self._lbl_edit = group_title("", self.card)
         group(left, "g_edit", self._lbl_edit)
+        # VA55.0：打开本机图片——直接进入编辑器用智能抠图 / 修复画笔（去水印）
+        open_row = add(left, "open_image", "folder", "打开图片",
+                       "选择本机图片进入编辑器 · 抠图 / 去水印",
+                       lambda: owner.open_image_requested.emit(), "Ctrl+O")
         ocr_row = add(left, "ocr", "text", "OCR 取字", "识别选区文字 · 离线 RapidOCR",
                       lambda: owner.ocr_capture_requested.emit(), "离线")
         ocr_row.set_pro(True)               # v44：高级功能金色标识
@@ -854,6 +858,8 @@ class CommandPanel(QWidget):
             self._pickers[mode].setText(t("默认"))
         self.sync_default(self._owner._mode)
         self._b_long.set_texts(t("滚动长截图…"), t("点击窗口自动滚屏成长图"), "")
+        self._rows["open_image"].set_texts(
+            t("打开图片"), t("选择本机图片进入编辑器 · 抠图 / 去水印"), "Ctrl+O")
         self._rows["ocr"].set_texts(t("OCR 取字"), t("识别选区文字 · 离线 RapidOCR"),
                                     t("离线"))
         self._rows["pin_clipboard"].set_texts(
@@ -938,6 +944,7 @@ class MainWindow(QMainWindow):
     help_requested = Signal(str)         # help / cli
     about_requested = Signal()
     upgrade_requested = Signal()         # v53 授权与升级
+    open_image_requested = Signal()      # VA55.0：打开本机图片进入编辑器
     open_dir_requested = Signal()
     minimize_requested = Signal()
     quit_requested = Signal()
@@ -1059,6 +1066,11 @@ class MainWindow(QMainWindow):
 
         m_file = QMenu(t("文件(&F)"), self)
         self._menus["file"] = m_file
+        a_open_img = QAction(t("打开图片…"), self)
+        a_open_img.triggered.connect(
+            lambda _checked=False: self.open_image_requested.emit())
+        m_file.addAction(a_open_img)
+        m_file.addSeparator()
         a_dir = QAction(t("打开保存目录"), self)
         a_dir.triggered.connect(lambda _checked=False: self.open_dir_requested.emit())
         m_file.addAction(a_dir)
@@ -1069,7 +1081,8 @@ class MainWindow(QMainWindow):
         a_quit = QAction(t("退出"), self)
         a_quit.triggered.connect(lambda _checked=False: self.quit_requested.emit())
         m_file.addAction(a_quit)
-        self._actions.update(dir=a_dir, minimize=a_min, quit=a_quit)
+        self._actions.update(dir=a_dir, minimize=a_min, quit=a_quit,
+                             open_image=a_open_img)
 
         m_shot = QMenu(t("截图(&S)"), self)
         self._menus["shot"] = m_shot
@@ -1270,7 +1283,8 @@ class MainWindow(QMainWindow):
         ):
             self._menus[key].setTitle(t(text_key))
         for key, text_key in (
-            ("dir", "打开保存目录"), ("minimize", "最小化到托盘"),
+            ("open_image", "打开图片…"), ("dir", "打开保存目录"),
+            ("minimize", "最小化到托盘"),
             ("quit", "退出"), ("hotkey", "设置热键…"),
             ("pin_hotkey", "设置贴图热键…"),
             ("help_help", "使用说明…"), ("help_cli", "命令行参数…"),

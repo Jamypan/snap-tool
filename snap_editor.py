@@ -20,7 +20,9 @@ import time
 
 import numpy as np
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QObject, QPoint, QPointF, QRect, QRectF, QSize, QThread, Qt, QTimer, Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -57,6 +59,15 @@ from snapeditor import (
     DEFAULT_PEN,
     FONT_SIZE,
     HANDLE_SIZE,
+    HEAL_HINT,
+    HEAL_MSG_CLEARED,
+    HEAL_MSG_EMPTY,
+    HEAL_MSG_FAIL,
+    HEAL_MSG_LARGE,
+    HEAL_MSG_AI,
+    HEAL_MSG_AI_RUNNING,
+    HEAL_MSG_OK,
+    HEAL_MSG_UNBLEND,
     MIN_SELECT,
     OcrLayer,
     poly_next_vertex,
@@ -223,6 +234,20 @@ class Canvas(QWidget):
         self._matte_guide_ai_res = None
         # VA54.9：布尔后处理——"" 普通套索识别 / "intersect" 取交集 / "union" 取并集
         self._matte_bool_mode = ""
+
+        # VA55.0：修复画笔——在图上涂抹要去掉的水印/杂物后修复
+        # VA55.1：自动模式优先做半透明水印反解（还原底层颜色），不适用再 inpaint
+        self._heal_size = 28                 # 笔刷直径（图像像素）
+        self._heal_method = "auto"           # auto | ai | unblend | telea | ns
+        self._heal_ai_busy = False           # AI 修补后台运行中
+        self._heal_ai_thread = None
+        self._heal_ai_worker = None
+        self._heal_mask = None               # np.uint8 (h, w)，255=待修补
+        self._heal_overlay = None            # QImage（红色半透明遮罩，贴底图绘制）
+        self._heal_overlay_view = None       # overlay 的 numpy 视图（按圆盘写像素）
+        self._heal_has_mask = False
+        self._heal_stroke_last = None        # 上一笔位置（QPoint | None）
+        self._heal_cursor = None             # 鼠标位置（画笔刷范围提示圈）
 
         # 视图变换：把物理图像坐标映射到画布像素
         self.view_scale = 1.0
@@ -429,6 +454,11 @@ class Canvas(QWidget):
             self._multi = []
         # VA54：切换工具即清空布尔选集，Dock 开关随之置灰
         self.toolbar.set_bool_ready(False)
+        # VA55.0：离开修复画笔即丢弃未执行的涂抹遮罩与提示
+        if key != "heal":
+            self._heal_clear_mask(reset_status=False)
+            self._heal_cursor = None
+            self._heal_set_status("")
         # VA54：切到非封闭绘制工具时退出「裁剪引导」流程
         if key not in ("rect", "ellipse", "polygon", "clip"):
             self._clip_pending = False
@@ -439,7 +469,7 @@ class Canvas(QWidget):
         # 马赛克没有可调样式：切到马赛克工具时立刻收起已打开的样式面板
         if key == "mosaic":
             self.style_panel.hide()
-        elif key in ("polygon", "clip", "matte"):
+        elif key in ("polygon", "clip", "matte", "heal"):
             # 三个新工具都有专属面板。
             # VA54 修复：进入裁剪工具时必须保留已选中的封闭区域——画完矩形
             # 后直接点 Dock 的裁剪图标是正常操作路径，旧代码在这里把
@@ -454,6 +484,12 @@ class Canvas(QWidget):
                 self._selected = None
                 # VA54.1：进入抠图工具立即自动识别主体（不出选区时不抠图）
                 self._matte_detect()
+            elif key == "heal":
+                self._clip_pending = False
+                self._selected = None
+                # VA55.0：进入修复画笔——清空上一轮涂抹，准备重新画
+                self._heal_clear_mask(reset_status=False)
+                self._heal_set_status("")
             self._refresh_style_panel()
             self._place_style_panel()
             self.style_panel.show()
@@ -583,6 +619,18 @@ class Canvas(QWidget):
             if key == "matte_done":
                 self.finish_matte()
                 continue
+            if key == "heal_apply":
+                self.apply_heal()
+                continue
+            if key == "heal_clear":
+                self.clear_heal()
+                continue
+            if key == "heal_size":
+                self._heal_size = int(value)
+                continue
+            if key == "heal_method":
+                self._heal_method = str(value or "auto")
+                continue
             if key in ("poly_smooth", "poly_sharp"):
                 idx = self._poly_active_vertex
                 if idx >= 0:
@@ -678,8 +726,17 @@ class Canvas(QWidget):
                 self.shapes = shapes
             self._selected = None
             self.style_panel.hide()
+            self._heal_clear_mask(reset_status=False)
+            if self._tool == "heal":
+                # 撤销修复后保持修复画笔面板可见，方便缩小范围重试
+                self._heal_set_status("")
+                self._refresh_style_panel()
+                self.style_panel.show()
+                self.style_panel.raise_()
             self._fit()
             self._place_toolbar()
+            if self._tool == "heal":
+                self._place_style_panel()
             self.update()
             return
         if op == "delete":
@@ -1608,6 +1665,186 @@ class Canvas(QWidget):
             QApplication.restoreOverrideCursor()
         self.update()
 
+    # ------------------------------------------------ VA55.0 修复画笔（inpaint）
+    def _heal_ensure_overlay(self) -> bool:
+        """确保涂抹掩码与红色遮罩 QImage 与当前底图同尺寸。"""
+        h, w = self.base.height(), self.base.width()
+        if h < 1 or w < 1:
+            return False
+        if (self._heal_mask is None
+                or self._heal_mask.shape != (h, w)
+                or self._heal_overlay is None
+                or self._heal_overlay.width() != w
+                or self._heal_overlay.height() != h):
+            self._heal_mask = np.zeros((h, w), dtype=np.uint8)
+            img = QImage(w, h, QImage.Format_ARGB32)
+            img.fill(0)
+            self._heal_overlay = img
+            stride = max(1, img.bytesPerLine() // 4)
+            view = np.frombuffer(img.bits(), dtype=np.uint8).reshape(h, stride, 4)
+            self._heal_overlay_view = view[:, :w, :]
+            self._heal_has_mask = False
+        return True
+
+    def _heal_dab(self, pos: QPoint) -> None:
+        """在掩码与红色遮罩上同时画一个圆盘（只动局部窗口）。"""
+        if not self._heal_ensure_overlay():
+            return
+        h, w = self._heal_mask.shape
+        r = max(2, int(self._heal_size) // 2)
+        x0 = max(0, pos.x() - r)
+        x1 = min(w, pos.x() + r + 1)
+        y0 = max(0, pos.y() - r)
+        y1 = min(h, pos.y() + r + 1)
+        if x0 >= x1 or y0 >= y1:
+            return
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        disk = ((xx - pos.x()) ** 2 + (yy - pos.y()) ** 2) <= r * r
+        if not bool(disk.any()):
+            return
+        self._heal_mask[y0:y1, x0:x1][disk] = 255
+        if self._heal_overlay_view is not None:
+            self._heal_overlay_view[y0:y1, x0:x1][disk] = (0, 0, 255, 110)
+        self._heal_has_mask = True
+
+    def _heal_dab_line(self, p0: QPoint, p1: QPoint) -> None:
+        """两点之间补点，避免快速拖动时涂抹轨迹出现断点。"""
+        dx, dy = p1.x() - p0.x(), p1.y() - p0.y()
+        dist = float(np.hypot(dx, dy))
+        if dist <= 0.5:
+            self._heal_dab(p1)
+            return
+        step = max(2.0, float(max(2, int(self._heal_size) // 2)) * 0.5)
+        n = max(1, int(dist / step))
+        for i in range(1, n + 1):
+            t = i / n
+            self._heal_dab(QPoint(int(round(p0.x() + dx * t)),
+                                  int(round(p0.y() + dy * t))))
+
+    def _heal_clear_mask(self, reset_status: bool = True) -> None:
+        """清空涂抹掩码与遮罩（不改变底图）。"""
+        self._heal_mask = None
+        self._heal_overlay = None
+        self._heal_overlay_view = None
+        self._heal_has_mask = False
+        self._heal_stroke_last = None
+        if reset_status:
+            self._heal_set_status("")
+
+    def _heal_set_status(self, key: str) -> None:
+        sp = getattr(self, "style_panel", None)
+        if sp is not None and hasattr(sp, "set_heal_status"):
+            sp.set_heal_status(key)
+
+    def clear_heal(self) -> None:
+        """面板「清除涂抹」：只清红色遮罩，底图不变。"""
+        if self._tool != "heal":
+            return
+        self._heal_clear_mask(reset_status=False)
+        self._heal_set_status(HEAL_MSG_CLEARED)
+        self.update()
+
+    def apply_heal(self) -> bool:
+        """面板「去除涂抹区域」：修复涂抹区域，结果替换底图。
+
+        VA56.0-AI：自动模式按涂抹区纹理选择——纯色/渐变走 VA55.4 反解，
+        文字/表格/复杂纹理走本机 LaMa AI 修补（后台线程，不卡界面）；
+        也可手动选「AI 智能修补」强制走 AI。AI 不可用时退回反解 / inpaint。
+        执行前把当前底图压入撤销栈（Ctrl+Z 可恢复），完成后清空涂抹遮罩。
+        """
+        if self._tool != "heal":
+            return False
+        if not require_pro(self):
+            return False
+        if getattr(self, "_heal_ai_busy", False):
+            return False
+        if not self._heal_has_mask or self._heal_mask is None:
+            self._heal_set_status(HEAL_MSG_EMPTY)
+            self.update()
+            return False
+        import retouch
+        ratio = retouch.mask_ratio(self._heal_mask)
+        method = self._heal_method
+        use_ai = method == "ai"
+        if method == "auto":
+            try:
+                import ai_inpaint, matting
+                arr = matting.qimage_to_bgra(self.base)
+                use_ai = ai_inpaint.should_use_ai(
+                    arr[..., :3][..., ::-1], self._heal_mask)
+            except Exception:
+                use_ai = False
+        if use_ai:
+            try:
+                import ai_inpaint
+                if ai_inpaint.model_available():
+                    return self._start_heal_ai(ratio)
+            except Exception:
+                pass
+        return self._heal_apply_sync(ratio, method)
+
+    def _heal_apply_sync(self, ratio: float, method: str) -> bool:
+        """同步执行反解 / inpaint 修补。"""
+        import retouch
+        result, how = retouch.remove_mask(
+            self.base, self._heal_mask, method=method)
+        if result is None:
+            self._heal_set_status(HEAL_MSG_FAIL)
+            self.update()
+            return False
+        self._finish_heal_apply(result, how, ratio)
+        return True
+
+    def _start_heal_ai(self, ratio: float) -> bool:
+        """后台线程跑本机 LaMa，界面保持可响应并显示等待提示。"""
+        self._heal_ai_busy = True
+        self._heal_ai_ratio = ratio
+        self._heal_set_status(HEAL_MSG_AI_RUNNING)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.update()
+        th = QThread(self)
+        wk = _AiHealWorker(self.base, self._heal_mask)
+        wk.moveToThread(th)
+        th.started.connect(wk.run)
+        wk.done.connect(self._finish_heal_ai)
+        th.finished.connect(th.deleteLater)
+        wk.done.connect(wk.deleteLater)
+        self._heal_ai_thread = th
+        self._heal_ai_worker = wk
+        th.start()
+        return True
+
+    def _finish_heal_ai(self, result, how: str) -> None:
+        """AI 修补结束回调（主线程）。"""
+        QApplication.restoreOverrideCursor()
+        self._heal_ai_busy = False
+        ratio = getattr(self, "_heal_ai_ratio", 0.0)
+        if result is None:
+            self._heal_set_status(HEAL_MSG_FAIL)
+            self.update()
+            return
+        self._finish_heal_apply(result, how, ratio)
+
+    def _finish_heal_apply(self, result, how: str, ratio: float) -> None:
+        """统一的撤销栈 / 底图替换 / 遮罩清理与状态提示。"""
+        self._push_image_snapshot()
+        self.base = result
+        self._heal_clear_mask(reset_status=False)
+        if how == "unblend":
+            self._heal_set_status(HEAL_MSG_UNBLEND)
+        elif how == "ai":
+            self._heal_set_status(HEAL_MSG_AI)
+        else:
+            # 涂抹范围过大时修补效果通常不好，明确提示撤销后缩小范围重试
+            self._heal_set_status(HEAL_MSG_LARGE if ratio >= 0.5 else HEAL_MSG_OK)
+        self._fit()
+        self._refresh_style_panel()
+        self._place_style_panel()
+        self.style_panel.show()
+        self.style_panel.raise_()
+        self._place_toolbar()
+        self.update()
+
     def _matte_update(self) -> None:
         """松开笔刷后自动重算：用种子迭代 GrabCut，刷新边缘高亮。"""
         if self._matte_gc is None or not self._matte_dirty:
@@ -1810,6 +2047,18 @@ class Canvas(QWidget):
                 self.setCursor(Qt.CrossCursor)
             return
 
+        # VA55.0：修复画笔——按下开始涂抹（红色半透明遮罩）
+        if self._tool == "heal":
+            if getattr(self, "_heal_ai_busy", False) or not require_pro(self):
+                return
+            self._mode = "heal_painting"
+            self._heal_stroke_last = QPoint(pos)
+            self._heal_dab(pos)
+            self._heal_set_status("")
+            self.setCursor(Qt.CrossCursor)
+            self.update()
+            return
+
         # 绘图工具：新建标注
         self._draft = Shape(
             kind=self._tool,
@@ -1886,6 +2135,20 @@ class Canvas(QWidget):
             for mx, my in matting.magnetic_segment(
                     self._matte_edge_map, (last.x(), last.y()), (sx, sy)):
                 pts.append(QPoint(mx, my))
+            self.update()
+            return
+
+        # VA55.0：修复画笔——不按时只更新笔刷范围提示圈，按住左键才涂抹
+        if self._tool == "heal":
+            self._heal_cursor = QPoint(pos)
+            if ev.buttons() & Qt.LeftButton and not getattr(self, "_heal_ai_busy", False):
+                if self._mode != "heal_painting":
+                    self._mode = "heal_painting"
+                    self._heal_stroke_last = QPoint(pos)
+                    self._heal_dab(pos)
+                elif self._heal_stroke_last is not None:
+                    self._heal_dab_line(self._heal_stroke_last, pos)
+                self._heal_stroke_last = QPoint(pos)
             self.update()
             return
 
@@ -2025,6 +2288,13 @@ class Canvas(QWidget):
             self._poly_vertex = None
             self._poly_handle = None
             self._place_style_panel()
+            self.update()
+            return
+
+        # VA55.0：修复画笔松手结束当前一笔
+        if self._mode == "heal_painting":
+            self._mode = "idle"
+            self._heal_stroke_last = None
             self.update()
             return
 
@@ -2337,6 +2607,30 @@ class Canvas(QWidget):
                 self._matte_overlay)
             p.restore()
 
+        # VA55.0：修复画笔——红色半透明涂抹遮罩 + 笔刷范围提示圈
+        if self._tool == "heal":
+            if self._heal_overlay is not None:
+                p.save()
+                p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                p.drawImage(
+                    QRectF(self.off_x, self.off_y,
+                           self.base.width() * self.view_scale,
+                           self.base.height() * self.view_scale),
+                    self._heal_overlay)
+                p.restore()
+            cur = getattr(self, "_heal_cursor", None)
+            if cur is not None:
+                sc = self._to_screen(cur)
+                rr = max(2.0, (self._heal_size / 2.0) * self.view_scale)
+                p.save()
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(255, 255, 255, 230), 2))
+                p.drawEllipse(QRectF(sc.x() - rr, sc.y() - rr, 2 * rr, 2 * rr))
+                p.setPen(QPen(QColor(249, 115, 22, 230), 1))
+                p.drawEllipse(QRectF(sc.x() - rr - 1, sc.y() - rr - 1,
+                                     2 * rr + 2, 2 * rr + 2))
+                p.restore()
+
     def resizeEvent(self, ev) -> None:  # noqa: N802
         self._fit()
         self._place_toolbar()
@@ -2524,6 +2818,7 @@ class Canvas(QWidget):
         self._mode = "idle"
         self._selected = None
         self.style_panel.hide()
+        self._heal_clear_mask(reset_status=False)
 
         w, h = self.base.width(), self.base.height()
         self._transform_snapshots.append(
@@ -2758,9 +3053,29 @@ class _TopBar(QWidget):
                 self._window.showMaximized()
 
 
+class _AiHealWorker(QObject):
+    """后台线程执行本机 LaMa 修补，避免 CPU 推理期间界面卡死。"""
+
+    done = Signal(object, str)
+
+    def __init__(self, img: QImage, mask):
+        super().__init__()
+        self._img = img.copy()
+        self._mask = mask.copy()
+
+    def run(self) -> None:
+        try:
+            import retouch
+            res, how = retouch.remove_mask(self._img, self._mask, method="ai")
+            self.done.emit(res, how)
+        except Exception:
+            self.done.emit(None, "")
+
+
 class EditorWindow(QMainWindow):
     """无标题栏的标注编辑器：顶部工具行 + 画布 + 底部 Dock + 右侧样式浮层。"""
 
+    open_requested = Signal()          # VA55.0：打开本机图片（App 负责弹窗与载入）
     copy_requested = Signal(QImage)
     save_requested = Signal(QImage)
     ocr_requested = Signal(QImage)
@@ -2931,7 +3246,9 @@ class EditorWindow(QMainWindow):
             self._top_buttons[key] = b
             return b
 
-        # ① 基础动作
+        # ① 基础动作（VA55.0：最左先「打开图片」，方便直接打开本机图片抠图 / 去水印）
+        add("open", "打开", "打开图片", "Ctrl+O",
+            lambda _=False: self.open_requested.emit())
         add("copy", "复制", "复制", "Ctrl+Enter",
             lambda _=False: self.copy_requested.emit(self.canvas.compose()),
             primary=True)
@@ -3031,8 +3348,8 @@ class EditorWindow(QMainWindow):
         self.btn_max.setToolTip(t("还原") if mx else t("最大化"))
 
     # 菜单文案的简体中文 key，retranslate_ui 与构造共用
-    _FILE_TEXTS = ("复制到剪贴板\tCtrl+Enter", "另存为…\tCtrl+S",
-                   "钉在桌面", "关闭编辑器\tEsc")
+    _FILE_TEXTS = ("打开图片…\tCtrl+O", "复制到剪贴板\tCtrl+Enter",
+                   "另存为…\tCtrl+S", "钉在桌面", "关闭编辑器\tEsc")
     _EDIT_TEXTS = ("撤销\tCtrl+Z", "OCR 取字", "样式面板")
     _TRANSFORM_TEXTS = ("顺时针旋转 90°", "逆时针旋转 90°", "左右镜像", "上下镜像")
     # 只旋转「选中的矩形 / 椭圆 / 文字」，与上面的整图旋转区分开
@@ -3046,14 +3363,17 @@ class EditorWindow(QMainWindow):
         m_file = mb.addMenu(t("文件(&F)"))
         self._menus["file"] = m_file
         for i, (text_key, slot) in enumerate(zip(self._FILE_TEXTS, (
+            lambda: self.open_requested.emit(),
             lambda: self.copy_requested.emit(self.canvas.compose()),
             lambda: self.save_requested.emit(self.canvas.compose()),
             lambda: self.pin_requested.emit(self.canvas.compose()),
             self.closed.emit,
         ))):
             a = QAction(t(text_key), self)
+            if i == 0:      # VA55.0：Ctrl+O 打开本机图片（显式注册快捷键）
+                a.setShortcut("Ctrl+O")
             a.triggered.connect(slot)
-            if i < 3:  # v39：关闭编辑器从菜单移除，顶部已有 ✕
+            if i < 4:  # v39：关闭编辑器从菜单移除，顶部已有 ✕；打开图片排最前
                 m_file.addAction(a)
             self._actions[f"file{i}"] = a
 

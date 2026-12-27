@@ -25,6 +25,9 @@ longer shows these technical details.
   ONNX Runtime 1.31                  MIT
   U²-Net 轻量模型 u2netp.onnx         Apache-2.0
     （AI 抠图模型，随程序内置；来源 https://github.com/xuebinqin/U-2-Net）
+  LaMa 修补模型 lama_inpaint.onnx      Apache-2.0
+    （AI 去水印/修补模型，随程序内置；基于 OpenCV opencv_zoo 量化导出
+     inpainting_lama_2025jan.onnx，上游 LaMa https://github.com/advimman/lama）
   flatbuffers 25.12.19               Apache-2.0
   Pillow 12                          MIT-CMU (HPND)
   NumPy 2.3                          BSD-3-Clause

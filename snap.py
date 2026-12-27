@@ -45,7 +45,7 @@ from PySide6.QtCore import (  # noqa: E402
     Signal,
 )
 from PySide6.QtGui import (  # noqa: E402
-    QAction, QColor, QImage, QPainter, QPixmap,
+    QAction, QColor, QImage, QImageReader, QPainter, QPixmap,
 )
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -329,6 +329,63 @@ def ask_save_path(default: Path, title: str, parent=None) -> str | None:
         return path or None
 
 
+def load_image_file(path: str) -> QImage:
+    """VA55.0：读取本机图片文件（PNG/JPG/BMP/WEBP/GIF/TIFF…）为 QImage。
+
+    用 QImageReader 并开启自动旋转（手机照片 EXIF 方向正确）；读取失败返回
+    空 QImage，由调用方统一提示，不在这里弹窗。统一转 ARGB32 以保留 PNG
+    的透明通道，同时保证后续抠图 / 修复模块拿到的像素格式一致。
+    """
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    img = reader.read()
+    if img.isNull():
+        return QImage()
+    return img.convertToFormat(QImage.Format_ARGB32)
+
+
+def ask_open_image_path(expected_dir: Path | None = None, parent=None) -> str | None:
+    """VA55.0：弹「打开图片」窗口，优先用原生 IFileOpenDialog，失败才回退 Qt。
+
+    与 ask_save_path 同源：QFileDialog 的 Windows 原生对话框在该打包环境会
+    挂起，所以优先走 folder_picker.pick_file（COM IFileOpenDialog）。
+    用户取消一律返回 None。
+    """
+    start = Path(expected_dir) if expected_dir else (Path.home() / "Pictures")
+    if not start.is_dir():
+        start = Path.home()
+    filters = [
+        (t("图片文件"), "*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.tif;*.tiff"),
+        ("PNG", "*.png"),
+        ("JPEG", "*.jpg;*.jpeg"),
+        (t("所有文件"), "*.*"),
+    ]
+    owner = 0
+    if parent is not None:
+        try:
+            win = parent.window() if hasattr(parent, "window") else parent
+            if win is not None and win.isVisible():
+                owner = int(win.winId())
+        except Exception:  # noqa: BLE001
+            owner = 0
+    try:
+        from folder_picker import pick_file
+        return pick_file(t("打开图片"), str(start), owner, filters)
+    except Exception:  # noqa: BLE001 —— 原生对话框不可用，回退 Qt 自绘
+        from PySide6.QtWidgets import QDialog
+        dlg = QFileDialog(parent, t("打开图片"), str(start))
+        dlg.setOption(QFileDialog.DontUseNativeDialog, True)
+        dlg.setNameFilters([
+            f"{t('图片文件')} (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.tif *.tiff)",
+            f"{t('所有文件')} (*.*)",
+        ])
+        dlg.setFileMode(QFileDialog.ExistingFile)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        files = dlg.selectedFiles()
+        return files[0] if files else None
+
+
 # ---------------------------------------------------------------------------
 # 后台工作线程
 # ---------------------------------------------------------------------------
@@ -577,6 +634,8 @@ class App:
         self.pins: list[PinWindow] = []   # v34 钉在桌面的贴图浮窗（可多张）
         self.busy: BusyBar | None = None
         self._ocr_busy = False          # 已有取字任务在跑时忽略重复点击
+        self._open_img_busy = False     # VA55.4：选图框正在显示时屏蔽重复触发
+        self._last_open_img_ts = 0.0    # VA55.4：关闭后短暂冷却，挡住积压的按键/事件
         self._workers: list[QThread] = []
         self._help_window: HelpWindow | None = None
         self._about_box: AboutDialog | None = None
@@ -617,6 +676,7 @@ class App:
         self.main_window.help_requested.connect(self.show_help)
         self.main_window.about_requested.connect(self.show_about)
         self.main_window.upgrade_requested.connect(self.show_upgrade)
+        self.main_window.open_image_requested.connect(self.open_image_dialog)
         self.main_window.open_dir_requested.connect(self._open_save_dir)
         self.main_window.minimize_requested.connect(self._on_minimized)
         self.main_window.quit_requested.connect(self.quit)
@@ -642,6 +702,10 @@ class App:
         act_show.triggered.connect(lambda _checked=False: self.show_main_window())
         self.menu.addAction(act_show)
         self._tray_actions["show"] = act_show
+        act_open_img = QAction(t("打开图片…"), self.menu)
+        act_open_img.triggered.connect(lambda _checked=False: self.open_image_dialog())
+        self.menu.addAction(act_open_img)
+        self._tray_actions["open_image"] = act_open_img
         self.act_capture = QAction(t("截图"), self.menu)
         self.act_capture.triggered.connect(lambda: self.start_capture())
         self.menu.addAction(self.act_capture)
@@ -816,7 +880,8 @@ class App:
     def _retranslate_tray(self, _code: str = "") -> None:
         """语言切换后重建托盘菜单文案（截图项由 _update_hotkey_texts 带快捷键）。"""
         for key, text_key in (
-            ("show", "显示主窗口"), ("hotkey", "设置热键…"),
+            ("show", "显示主窗口"), ("open_image", "打开图片…"),
+            ("hotkey", "设置热键…"),
             ("language", "语言…"), ("dir", "打开保存目录"),
             ("help", "使用说明…"), ("about", "关于…"), ("quit", "退出"),
             ("long_capture", "滚动长截图…"), ("record", "开始 / 停止录屏 (F9)"),
@@ -1872,6 +1937,7 @@ class App:
         self._close_editor_silently()
         editor = EditorWindow(base_img, shapes, self.save_dir)
         self.editor = editor
+        editor.open_requested.connect(self.open_image_dialog)
         editor.copy_requested.connect(self._on_editor_copy)
         editor.save_requested.connect(self._on_editor_save)
         editor.ocr_requested.connect(self._on_editor_ocr)
@@ -1880,6 +1946,47 @@ class App:
         editor.show()
         editor.raise_()
         editor.activateWindow()
+
+    def open_image_dialog(self) -> None:
+        """VA55.0：打开本机图片进入编辑器（用于抠图 / 修复画笔去水印）。
+
+        入口有三处：主窗口命令面板「打开图片」、文件菜单、托盘菜单，以及
+        编辑器顶部「打开」按钮 / 文件菜单 / Ctrl+O。选图成功后直接复用
+        _open_editor 打开新编辑器；读图失败给出提示，不关闭当前编辑器。
+        VA55.4：加选图重入锁与短暂冷却，避免重复弹出多个「打开图片」窗口。
+        """
+        # VA55.4：Ctrl+O 长按自动重复 / 事件积压 / 多入口并发时，只允许弹出一个选图框。
+        now = time.monotonic()
+        if self._open_img_busy or now - self._last_open_img_ts < 0.6:
+            return
+        self._open_img_busy = True
+        self._last_open_img_ts = now
+        try:
+            parent = self.editor if (
+                self.editor is not None and self.editor.isVisible()
+            ) else self.main_window
+            path = ask_open_image_path(getattr(self, "_last_open_dir", None), parent)
+            if not path:
+                return
+            self._last_open_dir = Path(path).parent
+            self.open_image_path(path, parent)
+        finally:
+            self._open_img_busy = False
+            self._last_open_img_ts = time.monotonic()
+
+    def open_image_path(self, path: str, parent=None) -> bool:
+        """按路径载入图片并打开编辑器；成功返回 True。"""
+        img = load_image_file(path)
+        if img.isNull():
+            QMessageBox.warning(
+                parent or self.main_window, app_name(),
+                t("无法打开该图片：{path}", path=path),
+            )
+            return False
+        if self.main_window.isVisible():
+            self.main_window.hide()
+        self._open_editor(img, [])
+        return True
 
     def _on_editor_copy(self, img: QImage) -> None:
         ok = clipboard_put_image(img)

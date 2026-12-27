@@ -424,7 +424,19 @@ TOOLS = [
 PRO_TOOLS = [
     ("clip", "形状裁剪"),
     ("matte", "智能抠图"),
+    ("heal", "修复画笔"),          # VA55.0：涂抹水印/杂物后 cv2.inpaint 修复
 ]
+
+# VA55.0/VA55.1 修复画笔的界面文案 key（同时作为 i18n 词条键，须与 i18n_data 一致）
+HEAL_HINT = "用画笔涂抹要去掉的水印或杂物；白色半透明水印会自动还原底层画面，红色区域会被处理。"
+HEAL_MSG_EMPTY = "请先涂抹要去掉的水印或杂物。"
+HEAL_MSG_OK = "已修复。若效果不理想，按 Ctrl+Z 撤销后缩小涂抹范围重试。"
+HEAL_MSG_LARGE = "涂抹范围过大，修复效果可能不理想；建议撤销后缩小涂抹范围重试。"
+HEAL_MSG_FAIL = "修复失败：请缩小涂抹范围后重试。"
+HEAL_MSG_CLEARED = "已清除涂抹。"
+HEAL_MSG_UNBLEND = "已还原水印下方的画面。若仍有残留，按 Ctrl+Z 撤销后缩小涂抹范围重试。"
+HEAL_MSG_AI_RUNNING = "AI 正在修补纹理区域，请稍候（本机离线运行，约需 10~20 秒）…"
+HEAL_MSG_AI = "已用 AI 修复（本机运行）。若仍有残留，按 Ctrl+Z 撤销后缩小涂抹范围重试。"
 
 # 封闭区域工具：裁剪要用到的形状种类
 CLOSED_TOOLS = ("rect", "ellipse", "polygon")
@@ -615,6 +627,15 @@ def _draw_icon(name: str, p: QPainter) -> None:
         p.drawLine(2.5, 12, 6.5, 12)
         p.setPen(_icon_pen(2))
         _draw_pro_dot(p)
+    elif name == "heal":
+        # VA55.0：修复画笔——斜放的创可贴（高级）
+        p.save()
+        p.translate(S / 2, S / 2)
+        p.rotate(-45)
+        p.drawRoundedRect(QRectF(-10.5, -6, 21, 12), 6, 6)
+        p.drawRect(QRectF(-3.5, -3, 7, 6))
+        p.restore()
+        _draw_pro_dot(p)
     elif name == "arrow":
         p.drawLine(5, S - 5, S - 6, 6)
         _arrow_at(p, S - 6, 6, 1.0, -1.0)
@@ -724,6 +745,23 @@ def _draw_icon(name: str, p: QPainter) -> None:
         p.drawLine(S / 2, 7, 8, 15)
         p.drawLine(S / 2, 7, 15, 15)
         p.drawLine(8.5, 12, 14.5, 12)
+    elif name == "打开":
+        # VA55.0：打开图片——文件夹轮廓 + 向上的取出箭头
+        path = QPainterPath(QPointF(3.5, 8.5))
+        path.lineTo(3.5, 19.5)
+        path.quadTo(3.5, 21, 5, 21)
+        path.lineTo(21, 21)
+        path.quadTo(22.5, 21, 22.5, 19.5)
+        path.lineTo(22.5, 11)
+        path.quadTo(22.5, 9.5, 21, 9.5)
+        path.lineTo(12.8, 9.5)
+        path.lineTo(10.8, 6.5)
+        path.lineTo(5, 6.5)
+        path.quadTo(3.5, 6.5, 3.5, 8)
+        p.drawPath(path)
+        p.drawLine(13, 18.2, 13, 12.6)
+        p.drawLine(10.4, 15, 13, 12.4)
+        p.drawLine(15.6, 15, 13, 12.4)
     elif name == "保存":
         p.drawRect(5, 5, 16, 16)
         p.drawRect(9, 5, 8, 5)
@@ -1887,6 +1925,33 @@ class StylePanel(QWidget):
         root.addWidget(self._matte_privacy)
         self._matte_done_btn = _button("完成抠图", "matte_done", True, "dark")
 
+        # --- 修复画笔（VA55.0）---
+        self._heal_section = _section("修复画笔", pro=True)
+        self._heal_hint = QLabel(t(HEAL_HINT))
+        self._heal_hint.setWordWrap(True)
+        root.addWidget(self._heal_hint)
+        self._heal_size_label, self._heal_size_slider = _slider(
+            "涂抹大小", "heal_size", 4, 120, 28)
+        self._heal_method_label = QLabel(t("修复算法"))
+        root.addWidget(self._heal_method_label)
+        self._heal_method_combo = QComboBox()
+        self._heal_method_combo.setFocusPolicy(Qt.NoFocus)
+        # VA56.0-AI：默认「自动」——纯色底走水印反解，文字/纹理底走本机 LaMa AI；
+        # 也可手动选「AI 智能修补」强制使用 AI。
+        self._heal_method_combo.addItem(t("自动"), "auto")
+        self._heal_method_combo.addItem(t("AI 智能修补"), "ai")
+        self._heal_method_combo.addItem("Telea", "telea")
+        self._heal_method_combo.addItem("NS", "ns")
+        self._heal_method_combo.currentIndexChanged.connect(
+            lambda i: self._emit("heal_method", self._heal_method_combo.itemData(i)))
+        root.addWidget(self._heal_method_combo)
+        self._heal_apply_btn = _button("去除涂抹区域", "heal_apply", True, "primary")
+        self._heal_clear_btn = _button("清除涂抹", "heal_clear", True)
+        self._heal_tip = QLabel("")
+        self._heal_tip.setWordWrap(True)
+        root.addWidget(self._heal_tip)
+        self._heal_status_key = ""
+
         # 按类型收集控件组，方便按需显隐
         self._shape_only = [
             self._fill_label, self._fill_check,
@@ -1943,6 +2008,13 @@ class StylePanel(QWidget):
             self._matte_opt_label, self._matte_refine_btn, self._matte_dewhite_btn,
             self._matte_smooth_label, self._matte_smooth_slider,
             self._matte_privacy, self._matte_done_btn,
+        ]
+        # VA55.0：修复画笔专属控件组
+        self._heal_only = [
+            self._heal_section, self._heal_hint,
+            self._heal_size_label, self._heal_size_slider,
+            self._heal_method_label, self._heal_method_combo,
+            self._heal_apply_btn, self._heal_clear_btn, self._heal_tip,
         ]
         # 初始隐藏填充/背景色块（勾选「启用」后才显示）
         for b in self._fill_btns + self._bg_btns:
@@ -2092,6 +2164,18 @@ class StylePanel(QWidget):
         self._matte_smooth_label.setText(t("边缘平滑"))
         self._matte_privacy.setText(t("抠图在本机完成，不联网、不上传图片。"))
         self._matte_done_btn.setText(t("完成抠图"))
+        # VA55.0 修复画笔
+        self._heal_section.setText(t("修复画笔") + "  ·  " + t("高级"))
+        self._heal_hint.setText(t(HEAL_HINT))
+        self._heal_size_label.setText(t("涂抹大小"))
+        self._heal_method_label.setText(t("修复算法"))
+        if self._heal_method_combo.count() > 0:
+            self._heal_method_combo.setItemText(0, t("自动"))
+            self._heal_method_combo.setItemText(1, t("AI 智能修补"))
+        self._heal_apply_btn.setText(t("去除涂抹区域"))
+        self._heal_clear_btn.setText(t("清除涂抹"))
+        self._heal_tip.setText(
+            t(self._heal_status_key) if self._heal_status_key else "")
         self._delete_btn.setText(t("删除标注"))
 
     # ---------------------------------------------------------- 工具方法
@@ -2121,6 +2205,12 @@ class StylePanel(QWidget):
         }.get(engine, "")
         self._matte_engine_label.setText(
             (t("本次识别：") + name) if name else "")
+
+    def set_heal_status(self, key: str = "") -> None:
+        """VA55.0：修复画笔状态提示（空串清空）。key 为 i18n 文案键。"""
+        self._heal_status_key = key or ""
+        self._heal_tip.setText(t(self._heal_status_key)
+                               if self._heal_status_key else "")
 
     def _emit(self, key: str, value) -> None:
         self.style_changed.emit({key: value})
@@ -2264,16 +2354,18 @@ class StylePanel(QWidget):
 
         kind = shape.kind if shape else None
         tool = tool or ""
-        show_poly = (kind == "polygon" or tool == "polygon")
         show_clip = (tool == "clip")
         show_matte = (tool == "matte")
+        show_heal = (tool == "heal")
+        show_poly = (kind == "polygon" or tool == "polygon") and not show_heal
         is_shape = (kind in ("rect", "ellipse", "mosaic", "polygon")
-                    or tool == "polygon") and not (show_clip or show_matte)
-        is_text = kind == "text" and not (show_clip or show_matte)
+                    or tool == "polygon") and not (
+                        show_clip or show_matte or show_heal)
+        is_text = kind == "text" and not (show_clip or show_matte or show_heal)
         # 没有选中标注时也显示，方便先设好「新建画笔/直线」的默认箭头
         is_pen = self._show_pen_arrows and (
             kind in ("pen", "line") or shape is None
-        ) and not (show_clip or show_matte)
+        ) and not (show_clip or show_matte or show_heal)
 
         # 顶部「颜色」标签按类型命名：封闭图形/线条=线条颜色，文字=文字颜色
         if is_text:
@@ -2308,16 +2400,18 @@ class StylePanel(QWidget):
             w.setVisible(show_clip)
         for w in self._matte_only:
             w.setVisible(show_matte)
+        for w in self._heal_only:
+            w.setVisible(show_heal)
         if show_matte:
             # 上面刚把整组设为可见，这里再按阶段更新笔刷按钮文案。
             self.set_matte_stage(getattr(self, "_matte_stage2", False))
-        # 删除按钮只在有选中标注时出现；裁剪 / 抠图工具下不显示，
+        # 删除按钮只在有选中标注时出现；裁剪 / 抠图 / 修复画笔工具下不显示，
         # 避免误删作为裁剪依据的封闭区域。
         self._delete_btn.setVisible(shape is not None
-                                    and not (show_clip or show_matte))
+                                    and not (show_clip or show_matte or show_heal))
         # VA54：布尔运算入口在 Dock 按钮组（画布侧 set_bool_ready 控制亮灭），
         # 面板里不再有布尔控件。
-        if show_clip or show_matte:
+        if show_clip or show_matte or show_heal:
             for w in ([self._line_label, self._custom_btn,
                        self._transparent_btn] + self._color_btns):
                 w.setVisible(False)
