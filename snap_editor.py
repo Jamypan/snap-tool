@@ -21,72 +21,53 @@ import time
 import numpy as np
 
 from PySide6.QtCore import (
-    QObject, QPoint, QPointF, QRect, QRectF, QSize, QThread, Qt, QTimer, Signal,
+    QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
     QAction,
     QBrush,
     QColor,
-    QFont,
-    QFontMetrics,
     QImage,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
-    QPolygonF,
-    QTransform,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QPushButton,
     QSizeGrip,
     QVBoxLayout,
     QWidget,
 )
 
+from canvas_geom import CanvasGeomMixin
+from canvas_heal import CanvasHealMixin
+from canvas_matte import CanvasMatteMixin
+from canvas_ocr import CanvasOcrMixin
 from snapeditor import (
-    ARROW_HANDLE_HIT,
     ARROW_HANDLE_R,
     ARROW_MIN_LEN,
     CLOSED_TOOLS,
     DEFAULT_PEN,
     FONT_SIZE,
-    HANDLE_SIZE,
-    HEAL_HINT,
-    HEAL_MSG_CLEARED,
-    HEAL_MSG_EMPTY,
-    HEAL_MSG_FAIL,
-    HEAL_MSG_LARGE,
-    HEAL_MSG_AI,
-    HEAL_MSG_AI_RUNNING,
-    HEAL_MSG_OK,
-    HEAL_MSG_UNBLEND,
-    MIN_SELECT,
     OcrLayer,
     poly_next_vertex,
     poly_prev_vertex,
-    poly_ring_bounds,
     polygon_path,
     shape_outline_path,
     OcrPanel,
     PEN_WIDTH,
     pen_smooth_min_step,
     ROTATABLE_KINDS,
-    ROTATE_HANDLE_DIST,
-    ROTATE_HANDLE_HIT,
     SHAPE_HANDLE_HIT,
     Shape,
     StylePanel,
     Toolbar,
-    _ocr_copy_text,
-    _reading_order,
     _text_edit_color,
     toolbar_icon,
     text_edit_baseline_offset,
@@ -94,21 +75,13 @@ from snapeditor import (
     normalize_angle,
     paint_shape_corner_handles,
     paint_shape_rotate_handle,
-    rotate_angle_from_drag,
     rotate_cursor,
     shape_angle,
     shape_corner_cursor,
-    shape_corner_points,
-    shape_hit_corner,
     shape_resize_rect,
     shape_rotate_center,
-    shape_rotate_handle_point,
     shape_rotate_point,
-    shape_rotate_rect,
-    shape_text_box,
     shape_rotated_bbox,
-    shape_rotated_corners,
-    shape_hit_rotated_corner,
     shape_unrotate_point,
     unrotate_point_about,
 )
@@ -116,26 +89,19 @@ from i18n import LANG, app_name, t
 from lic_gate import require_pro
 from ui_theme import (
     CANVAS_BG,
-    CREAM,
     FONT_QSS,
-    HOVER,
     INK,
-    INK2,
     INK3,
     LINE,
-    ORANGE,
     SOFT,
     PillButton,
-    IconButton,
-    apply_shadow,
 )
 
 # 连续拖动时的重绘节流（毫秒），与 Overlay 一致
 REPAINT_INTERVAL_MS = 10.0
 
 
-
-class Canvas(QWidget):
+class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin, QWidget):
     """窗口化编辑器的画布：缩放显示截图 + 对象化标注交互。"""
 
     copy_requested = Signal(QImage)
@@ -394,17 +360,6 @@ class Canvas(QWidget):
             return
         super().wheelEvent(ev)
 
-    def _to_screen(self, ip: QPoint) -> QPoint:
-        return QPoint(
-            int(round(self.off_x + ip.x() * self.view_scale)),
-            int(round(self.off_y + ip.y() * self.view_scale)),
-        )
-
-    def _to_image(self, sp: QPoint) -> QPoint:
-        return QPoint(
-            int(round((sp.x() - self.off_x) / self.view_scale)),
-            int(round((sp.y() - self.off_y) / self.view_scale)),
-        )
 
     @staticmethod
     def _clone(s: Shape) -> Shape:
@@ -535,8 +490,7 @@ class Canvas(QWidget):
             "pen_arrow_end": self._pen_arrow_end,
         }
         self.style_panel.set_state(self._selected, defaults,
-                                   tool=getattr(self, "_tool", None),
-                                   multi=getattr(self, "_multi", None))
+                                   tool=getattr(self, "_tool", None))
         # VA54：Ctrl/Shift 加选只走这里刷新，同步 Dock 布尔开关亮灭
         self.toolbar.set_bool_ready(len(self._multi) > 1)
 
@@ -859,24 +813,6 @@ class Canvas(QWidget):
         return True
 
     # ------------------------------------------------------------ 命中检测
-    @staticmethod
-    def _bbox(s: Shape) -> QRect | None:
-        sp = getattr(s, "path", None)
-        if sp is not None and not sp.isEmpty():
-            return sp.boundingRect().toRect()
-        if s.kind in ("rect", "ellipse", "mosaic") and s.rect:
-            return QRect(s.rect)
-        if s.kind in ("arrow", "line") and s.start and s.end:
-            return QRect(s.start, s.end).normalized()
-        if s.kind in ("pen", "polygon") and len(s.points) >= 2:
-            r = QRect(s.points[0], s.points[0])
-            for p in s.points:
-                r = r.united(QRect(p, p))
-            return r
-        if s.kind == "text" and s.pos:
-            # 与 shape_text_box 保持一致（含 bold），旋转中心才准确
-            return shape_text_box(s)
-        return None
 
     def _select_shape_at(self, pos: QPoint) -> bool:
         for s in reversed(self.shapes):
@@ -935,291 +871,6 @@ class Canvas(QWidget):
         self._on_select_changed()
         return False
 
-    @staticmethod
-    def _poly_segments(s: Shape) -> list[tuple[QPoint, QPoint]]:
-        """多边形所有边（多环感知）：返回 [(起点, 终点), ...]。"""
-        segs: list[tuple[QPoint, QPoint]] = []
-        for start, n in poly_ring_bounds(s):
-            count = n if getattr(s, "closed", True) else n - 1
-            for i in range(start, start + count):
-                segs.append((s.points[i], s.points[poly_next_vertex(s, i)]))
-        return segs
-
-    @staticmethod
-    def _dist_to_seg(p: QPoint, a: QPoint, b: QPoint) -> float:
-        dx, dy = b.x() - a.x(), b.y() - a.y()
-        if dx == 0 and dy == 0:
-            return ((p.x() - a.x()) ** 2 + (p.y() - a.y()) ** 2) ** 0.5
-        t = ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / (dx * dx + dy * dy)
-        t = max(0.0, min(1.0, t))
-        cx, cy = a.x() + t * dx, a.y() + t * dy
-        return ((p.x() - cx) ** 2 + (p.y() - cy) ** 2) ** 0.5
-
-    def _near_seg(self, p: QPoint, a: QPoint, b: QPoint, tol: int) -> bool:
-        return self._dist_to_seg(p, a, b) <= tol
-
-    def _near_any_seg(self, p: QPoint, pts: list[QPoint], tol: int) -> bool:
-        return any(
-            self._near_seg(p, pts[i], pts[i + 1], tol) for i in range(len(pts) - 1)
-        )
-
-    def _hit_arrow_endpoint(self, pos: QPoint, selected_only: bool = False):
-        cands = (
-            [self._selected]
-            if (selected_only and self._selected and self._selected.kind in ("arrow", "line"))
-            else (
-                ([self._selected] if (self._selected and self._selected.kind in ("arrow", "line")) else [])
-                + [s for s in reversed(self.shapes) if s.kind in ("arrow", "line") and s is not self._selected]
-            )
-        )
-        r2 = (ARROW_HANDLE_HIT / max(self.view_scale, 1e-3)) ** 2
-        for s in cands:
-            if s is None:
-                continue
-            for which in ("start", "end"):
-                pt = s.start if which == "start" else s.end
-                if pt is None:
-                    continue
-                d = pos - pt
-                if d.x() * d.x() + d.y() * d.y() <= r2:
-                    return (s, which)
-        return None
-
-    # ------------------------------------------------------------ VA54 多边形锚点
-    def _poly_candidates(self) -> list[Shape]:
-        cands: list[Shape] = []
-        if self._selected is not None and self._selected.kind == "polygon":
-            cands.append(self._selected)
-        cands += [s for s in reversed(self.shapes)
-                  if s.kind == "polygon" and s is not self._selected]
-        return cands
-
-    def _poly_hit_vertex(self, pos: QPoint):
-        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
-        for s in self._poly_candidates():
-            for i, pt in enumerate(s.points):
-                if self._dist_to_seg(pos, pt, pt) <= r:
-                    return (s, i)
-        return None
-
-    @staticmethod
-    def _poly_default_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
-        """边的默认控制点：先沿边均匀分布，拖控制柄再改曲率。"""
-        pts = s.points
-        a, b = QPointF(pts[i]), QPointF(pts[poly_next_vertex(s, i)])
-        d = b - a
-        return (a + d / 3.0, a + d * 2.0 / 3.0)
-
-    @staticmethod
-    def _poly_smooth_controls(s: Shape, i: int) -> tuple[QPointF, QPointF]:
-        """平滑节点的控制点：用相邻点切线（Catmull-Rom 近似）。"""
-        pts = s.points
-        p0 = QPointF(pts[poly_prev_vertex(s, i)])
-        p1 = QPointF(pts[i])
-        p2 = QPointF(pts[poly_next_vertex(s, i)])
-        p3 = QPointF(pts[poly_next_vertex(s, poly_next_vertex(s, i))])
-        return (p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0)
-
-    def _poly_controls(self, s: Shape, i: int) -> tuple[QPointF, QPointF]:
-        ctrl = (getattr(s, "curved_edges", {}) or {}).get(i)
-        if ctrl and len(ctrl) == 2:
-            return (QPointF(ctrl[0]), QPointF(ctrl[1]))
-        return self._poly_default_controls(s, i)
-
-    def _poly_hit_handle(self, pos: QPoint):
-        r = SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)
-        for s in self._poly_candidates():
-            edges = getattr(s, "curved_edges", {}) or {}
-            for i in sorted(edges):
-                for which, pt in enumerate(self._poly_controls(s, i)):
-                    if self._dist_to_seg(pos, pt, pt) <= r:
-                        return (s, i, which)
-        return None
-
-    def _poly_hit_edge(self, pos: QPoint):
-        """双击边：返回多边形与最靠近的边序号（多环感知）。"""
-        tol = max(8, SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3))
-        best = None
-        best_d = tol + 1
-        for s in self._poly_candidates():
-            for start, n in poly_ring_bounds(s):
-                count = n if getattr(s, "closed", True) else n - 1
-                for i in range(start, start + count):
-                    a = s.points[i]
-                    b = s.points[poly_next_vertex(s, i)]
-                    d = self._dist_to_seg(pos, a, b)
-                    if d < best_d:
-                        best_d, best = d, (s, i)
-        return best
-
-    def set_poly_smooth(self, index: int, smooth: bool) -> bool:
-        """样式面板：把第 index 个锚点设为平滑 / 尖角。"""
-        s = self._selected
-        if s is None or s.kind != "polygon" or index < 0 or index >= len(s.points):
-            return False
-        flags = list(getattr(s, "smooth_flags", []) or [])
-        while len(flags) < len(s.points):
-            flags.append(False)
-        flags[index] = bool(smooth)
-        s.smooth_flags = flags
-        # 与该锚点相连的两条边（边键 = 边起点顶点的全局下标）
-        for e in (poly_prev_vertex(s, index), index):
-            if smooth:
-                s.curved_edges[e] = self._poly_smooth_controls(s, e)
-            elif not flags[e] and not flags[poly_next_vertex(s, e)]:
-                s.curved_edges.pop(e, None)
-        self.update()
-        return True
-
-    def curve_poly_edge(self, s: Shape, index: int, on: bool = True) -> bool:
-        """双击边 / 面板按钮：把一条边转成曲线或还原直线。"""
-        if s is None or s.kind != "polygon" or not s.points:
-            return False
-        if on:
-            s.curved_edges[index] = self._poly_default_controls(s, index)
-        else:
-            s.curved_edges.pop(index, None)
-        self.update()
-        return True
-
-    def curve_all_poly_edges(self, on: bool = True) -> bool:
-        s = self._selected
-        if s is None or s.kind != "polygon" or not s.points:
-            return False
-        for start, n in poly_ring_bounds(s):
-            count = n if getattr(s, "closed", True) else n - 1
-            for i in range(start, start + count):
-                self.curve_poly_edge(s, i, on)
-        return True
-
-    # ------------------------------------------------------------ 形状四角
-    def _selected_corner_rect(self) -> QRect | None:
-        """仅当选中矩形 / 椭圆时返回它的外接矩形，其它标注返回 None。"""
-        s = self._selected
-        if s is None or s.kind not in ("rect", "ellipse") or not s.rect:
-            return None
-        return s.rect.normalized()
-
-    def _hit_shape_corner(self, pos: QPoint) -> str:
-        """pos 是图像坐标；四角按旋转后的位置命中，半径按显示比例反算。"""
-        hit = max(1, int(SHAPE_HANDLE_HIT / max(self.view_scale, 1e-3)))
-        return shape_hit_rotated_corner(self._selected, pos, hit)
-
-    def _shape_corner_points(self) -> list[QPoint]:
-        """四角控制柄的屏幕坐标（随形状旋转，半径固定为屏幕像素）。"""
-        s = self._selected
-        if s is None or s.kind not in ("rect", "ellipse"):
-            return []
-        return [self._to_screen(pt) for pt in shape_rotated_corners(s)]
-
-    # ---------------------------------------------------------- 形状旋转
-    def _rotate_handle_dist(self) -> int:
-        """旋转柄与顶边的图像坐标距离：让屏幕上的距离大致恒定。"""
-        return max(18, int(round(ROTATE_HANDLE_DIST / max(self.view_scale, 0.05))))
-
-    def _rotate_handle_pos(self) -> QPoint:
-        s = self._selected
-        if s is None or s.kind not in ROTATABLE_KINDS:
-            return QPoint()
-        return shape_rotate_handle_point(s, self._rotate_handle_dist())
-
-    def _hit_rotate_handle(self, pos: QPoint) -> bool:
-        s = self._selected
-        if s is None or s.kind not in ROTATABLE_KINDS:
-            return False
-        h = self._rotate_handle_pos()
-        hit = ROTATE_HANDLE_HIT / max(self.view_scale, 1e-3)
-        d = QPointF(pos) - QPointF(h)
-        return d.x() * d.x() + d.y() * d.y() <= hit * hit
-
-    def _begin_shape_rotate(self, pos: QPoint) -> None:
-        s = self._selected
-        self._mode = "rotating_shape"
-        self._rotating_shape = s
-        self._rotate_base_angle = shape_angle(s)
-        self._rotate_start_pos = QPoint(pos)
-        self._rotate_center = shape_rotate_center(s)
-        self.setCursor(rotate_cursor())
-
-    def _apply_shape_rotate(self, pos: QPoint, snap: bool = False) -> None:
-        s = self._rotating_shape
-        if s is None:
-            return
-        s.angle = rotate_angle_from_drag(
-            self._rotate_base_angle, self._rotate_center,
-            self._rotate_start_pos, pos, snap,
-        )
-        self._repaint()
-
-    def rotate_selected(self, degrees: float) -> bool:
-        """菜单 / 快捷键：把选中形状按 90° 步进旋转。"""
-        s = self._selected
-        if s is None or s.kind not in ROTATABLE_KINDS:
-            return False
-        s.angle = normalize_angle(shape_angle(s) + float(degrees))
-        self._refresh_style_panel()
-        self.update()
-        return True
-
-    # ------------------------------------------------------------ 几何辅助
-    @staticmethod
-    def _shape_geometry(s: Shape) -> dict:
-        return {
-            "rect": QRect(s.rect) if s.rect else None,
-            "start": QPoint(s.start) if s.start else None,
-            "end": QPoint(s.end) if s.end else None,
-            "points": list(s.points) if s.points else [],
-            "pos": QPoint(s.pos) if s.pos else None,
-            "curved_edges": {
-                i: (QPointF(c[0]), QPointF(c[1]))
-                for i, c in (getattr(s, "curved_edges", {}) or {}).items()
-            },
-            "smooth_flags": list(getattr(s, "smooth_flags", []) or []),
-            "path": (QPainterPath(s.path)
-                     if getattr(s, "path", None) is not None else None),
-        }
-
-    @staticmethod
-    def _translate_shape(s: Shape, delta: QPoint) -> None:
-        sp = getattr(s, "path", None)
-        if sp is not None and not sp.isEmpty():
-            sp.translate(delta)
-            return
-        if s.kind in ("rect", "ellipse", "mosaic") and s.rect:
-            s.rect.translate(delta)
-        elif s.kind in ("arrow", "line") and s.start and s.end:
-            s.start += delta
-            s.end += delta
-        elif s.kind == "pen" and s.points:
-            s.points = [p + delta for p in s.points]
-        elif s.kind == "polygon" and s.points:
-            d = QPointF(delta)
-            s.points = [p + delta for p in s.points]
-            s.curved_edges = {
-                i: (c[0] + d, c[1] + d)
-                for i, c in (getattr(s, "curved_edges", {}) or {}).items()
-            }
-        elif s.kind == "text" and s.pos:
-            s.pos += delta
-
-    @staticmethod
-    def _restore_shape_geometry(s: Shape, snap: dict) -> None:
-        if snap.get("rect") is not None:
-            s.rect = QRect(snap["rect"])
-        if snap.get("start") is not None:
-            s.start = QPoint(snap["start"])
-        if snap.get("end") is not None:
-            s.end = QPoint(snap["end"])
-        if snap.get("points") is not None:
-            s.points = list(snap["points"])
-        if snap.get("pos") is not None:
-            s.pos = QPoint(snap["pos"])
-        if "curved_edges" in snap and s.kind == "polygon":
-            s.curved_edges = dict(snap["curved_edges"])
-        if "smooth_flags" in snap and s.kind == "polygon":
-            s.smooth_flags = list(snap["smooth_flags"])
-        if snap.get("path") is not None:
-            s.path = QPainterPath(snap["path"])
 
     # ------------------------------------------------------------ 文字工具
     def _begin_text(self, ipos: QPoint, existing: Shape | None = None) -> None:
@@ -1394,474 +1045,6 @@ class Canvas(QWidget):
         pts.append(QPoint(pos))
         self.update()
 
-    def _matte_paint(self, pos: QPoint) -> None:
-        """抠图笔刷：确认抠图后直接改 alpha；一阶段画选区种子。"""
-        if self._matte_active:
-            import matting
-            self.base = matting.brush_alpha(
-                self.base, pos.x(), pos.y(), self._matte_size,
-                255 if self._matte_brush == "keep" else 0)
-            self.update()
-        else:
-            self._matte_paint_seed(pos)
-
-    # ------------------------------------------ VA54.1 抠图选区（PS 选择主体式）
-    def _matte_clear_sel(self) -> None:
-        self._matte_gc = None
-        self._matte_preview = None
-        self._matte_soft = None
-        self._matte_engine = ""
-        self._matte_add = None
-        self._matte_rm = None
-        self._matte_overlay = None
-        self._matte_dirty = False
-        self._matte_source = None
-        self._matte_outline_pending = False
-        self._matte_outline_pts = []
-        self._matte_edge_map = None
-        self._matte_outline_raw = None
-        self._matte_outline_cursor = None
-        self._matte_guide_ai_res = None
-        self._matte_bool_mode = ""
-
-    def _matte_seed_dab(self, mask: np.ndarray, pos: QPoint) -> None:
-        """在种子掩码上画一个圆盘 dab（只动局部窗口，避免整图运算）。"""
-        h, w = mask.shape
-        r = max(2, self._matte_size // 2)
-        x0 = max(0, pos.x() - r)
-        x1 = min(w, pos.x() + r + 1)
-        y0 = max(0, pos.y() - r)
-        y1 = min(h, pos.y() + r + 1)
-        if x0 >= x1 or y0 >= y1:
-            return
-        yy, xx = np.ogrid[y0:y1, x0:x1]
-        disk = ((xx - pos.x()) ** 2 + (yy - pos.y()) ** 2) <= r * r
-        mask[y0:y1, x0:x1][disk] = 255
-
-    def _matte_paint_seed(self, pos: QPoint) -> None:
-        """一阶段精确笔刷：绿色加入主体 / 红色从主体剔除。
-
-        只改鼠标经过的圆盘，AI 路径直接写回软 alpha，GrabCut 路径标记
-        脏数据、松手后统一重算。
-        """
-        if self._matte_preview is None:
-            return
-        if self._matte_add is None:
-            h, w = self._matte_preview.shape
-            self._matte_add = np.zeros((h, w), dtype=np.uint8)
-            self._matte_rm = np.zeros((h, w), dtype=np.uint8)
-        keep = self._matte_brush != "erase"
-        target = self._matte_add if keep else self._matte_rm
-        self._matte_seed_dab(target, pos)
-        if self._matte_engine == "ai":
-            if keep:
-                self._matte_seed_dab(self._matte_preview, pos)
-                if self._matte_soft is not None:
-                    self._matte_seed_dab(self._matte_soft, pos)
-            else:
-                self._matte_erase_dab(self._matte_preview, pos)
-                if self._matte_soft is not None:
-                    self._matte_erase_dab(self._matte_soft, pos)
-            self._matte_dirty = False
-        else:
-            self._matte_dirty = True
-        self._matte_rebuild_overlay()
-        self.update()
-
-    def _matte_erase_dab(self, mask: np.ndarray, pos: QPoint) -> None:
-        """在掩码上擦掉一个圆盘（只动局部窗口）。"""
-        h, w = mask.shape
-        r = max(2, self._matte_size // 2)
-        x0 = max(0, pos.x() - r)
-        x1 = min(w, pos.x() + r + 1)
-        y0 = max(0, pos.y() - r)
-        y1 = min(h, pos.y() + r + 1)
-        if x0 >= x1 or y0 >= y1:
-            return
-        yy, xx = np.ogrid[y0:y1, x0:x1]
-        disk = ((xx - pos.x()) ** 2 + (yy - pos.y()) ** 2) <= r * r
-        mask[y0:y1, x0:x1][disk] = 0
-
-    def _matte_rebuild_overlay(self) -> None:
-        """把「选区外压暗 + 边缘高亮 + 种子标记」合成一张贴底图的遮罩层。"""
-        import matting
-        preview = self._matte_preview
-        if preview is None:
-            self._matte_overlay = None
-            return
-        h, w = preview.shape
-        ov = np.zeros((h, w, 4), dtype=np.uint8)   # BGRA
-        ov[preview == 0] = (15, 23, 42, 110)       # 选区外压暗
-        edge = matting.mask_edge(preview)
-        ov[edge > 0] = (74, 213, 255, 255)         # 边缘高亮（亮黄绿）
-        if self._matte_add is not None:
-            ov[self._matte_add > 0] = (94, 197, 34, 150)    # 加入=绿
-            ov[self._matte_rm > 0] = (68, 68, 239, 150)     # 剔除=红
-        self._matte_overlay = matting.bgra_to_qimage(ov)
-
-    def _matte_detect(self, force: bool = False) -> None:
-        """进入抠图工具 / 重新识别：本机识别主体，只出选区不抠图。
-
-        VA54.2：优先用内置 u2netp（AI，边缘质量远好于 GrabCut）；
-        模型缺失或推理失败时自动回退 GrabCut，功能不中断。
-        """
-        if self._matte_active:
-            return
-        if self._matte_preview is not None and not force:
-            return
-        from PySide6.QtWidgets import QApplication
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            import ai_matting
-            res = ai_matting.segment(self.base) if ai_matting.available() else None
-            if res is not None:
-                self._matte_soft, self._matte_preview = res
-                self._matte_gc = None
-                self._matte_engine = "ai"
-            else:
-                import matting
-                res = matting.detect_subject(self.base)
-                if res is None:
-                    self._matte_clear_sel()
-                    return
-                self._matte_gc, self._matte_preview = res
-                self._matte_soft = None
-                self._matte_engine = "grabcut"
-            self._matte_add = None
-            self._matte_rm = None
-            self._matte_dirty = False
-            self._matte_rebuild_overlay()
-            if hasattr(self.style_panel, "set_matte_stage"):
-                self.style_panel.set_matte_stage(False)
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.update()
-
-    def _matte_guide_begin(self, bool_mode: str = "") -> None:
-        """VA54.9：磁性套索——轮廓沿鼠标轨迹自动吸附。
-
-        bool_mode 为 "" 时是套索识别（本来的行为）；为 "intersect"/"union"
-        时是布尔后处理：用户再画一圈独立范围，闭合后与当前识别选区做交/并。
-        识别模式下会先跑一次本机 AI，把 AI 主体边缘混进吸附图——AI 认对时
-        更贴主体，认错时颜色边缘仍在兜底；AI 不可用自动退化成纯颜色边缘。
-        """
-        if self._matte_active:
-            return
-        import matting
-        self._matte_bool_mode = bool_mode
-        ai_soft = None
-        self._matte_guide_ai_res = None
-        if not bool_mode:
-            # 只有套索识别需要 AI 辅助边缘；布尔后处理只按用户画的圈算。
-            try:
-                import ai_matting
-                if ai_matting.available():
-                    from PySide6.QtWidgets import QApplication
-                    QApplication.setOverrideCursor(Qt.WaitCursor)
-                    try:
-                        self._matte_guide_ai_res = ai_matting.segment(self.base)
-                    finally:
-                        QApplication.restoreOverrideCursor()
-                    if self._matte_guide_ai_res is not None:
-                        ai_soft = self._matte_guide_ai_res[0]
-            except Exception:
-                self._matte_guide_ai_res = None
-                ai_soft = None
-        self._matte_edge_map = matting.build_edge_map(self.base, ai_soft=ai_soft)
-        self._matte_outline_pending = True
-        self._matte_outline_pts = []
-        self._matte_outline_raw = None
-        self._matte_outline_cursor = None
-        self._mode = "matte_outline"
-        self.setCursor(Qt.CrossCursor)
-        self.update()
-
-    def _matte_bool_begin(self, op: str) -> None:
-        """VA54.9：点面板「取交集/取并集」——进入画独立范围的套索态。
-
-        没有前置识别结果时先跑一次自动识别，保证布尔有对象可算。
-        """
-        if self._matte_active:
-            return
-        if self._matte_preview is None:
-            self._matte_detect(force=True)
-            if self._matte_preview is None:
-                return
-        self._matte_guide_begin(bool_mode=op)
-
-    def _matte_outline_cancel(self) -> None:
-        """VA54.8：放弃本次磁性套索描点（Esc），回到普通抠图态。"""
-        self._matte_outline_pending = False
-        self._mode = "idle"
-        self.setCursor(Qt.ArrowCursor)
-        self._matte_outline_pts = []
-        self._matte_edge_map = None
-        self._matte_outline_raw = None
-        self._matte_outline_cursor = None
-        self._matte_guide_ai_res = None
-        self._matte_bool_mode = ""
-        self.update()
-
-    def _matte_guide_apply(self) -> None:
-        """套索闭合：识别模式走 AI/GrabCut 取优；布尔模式与现有选区做交/并。"""
-        self._matte_outline_pending = False
-        self._mode = "idle"
-        self.setCursor(Qt.ArrowCursor)
-        pts = self._matte_outline_pts
-        bool_mode = self._matte_bool_mode
-        self._matte_outline_pts = []
-        self._matte_edge_map = None
-        self._matte_outline_raw = None
-        self._matte_outline_cursor = None
-        self._matte_bool_mode = ""
-        if len(pts) < 3:
-            self._matte_guide_ai_res = None
-            self.update()
-            return
-        from PySide6.QtWidgets import QApplication
-        import matting
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            ol = matting.outline_to_mask(self.base.height(), self.base.width(), pts)
-            if bool_mode:
-                # 布尔后处理：在现有识别结果上取交集/并集，展示来源标签。
-                if self._matte_preview is None:
-                    self.update()
-                    return
-                prev, soft = matting.boolean_select(
-                    self._matte_preview, ol, bool_mode,
-                    soft=self._matte_soft)
-                self._matte_preview, self._matte_soft = prev, soft
-                if self._matte_gc is not None:
-                    # GrabCut 路径同步更新底掩码，后续笔刷重算才不会丢掉布尔结果
-                    import cv2
-                    self._matte_gc = np.where(
-                        prev > 0, cv2.GC_FGD, cv2.GC_BGD
-                    ).astype(np.uint8)
-                self._matte_add = None
-                self._matte_rm = None
-                self._matte_dirty = False
-                self._matte_rebuild_overlay()
-                if hasattr(self.style_panel, "set_matte_engine"):
-                    self.style_panel.set_matte_engine("bool_" + bool_mode)
-            else:
-                # 识别模式：复用套索开始时算好的 AI 结果，避免推理两次。
-                ai_res = self._matte_guide_ai_res
-                result = matting.guide_by_outline(self.base, ol, ai_result=ai_res)
-                if result is None:
-                    self.update()
-                    return
-                prev, soft, gc, engine = result
-                self._matte_preview, self._matte_soft = prev, soft
-                self._matte_gc, self._matte_engine = gc, engine
-                self._matte_add = None
-                self._matte_rm = None
-                self._matte_dirty = False
-                self._matte_rebuild_overlay()
-                if hasattr(self.style_panel, "set_matte_engine"):
-                    self.style_panel.set_matte_engine(engine)
-        finally:
-            self._matte_guide_ai_res = None
-            QApplication.restoreOverrideCursor()
-        self.update()
-
-    # ------------------------------------------------ VA55.0 修复画笔（inpaint）
-    def _heal_ensure_overlay(self) -> bool:
-        """确保涂抹掩码与红色遮罩 QImage 与当前底图同尺寸。"""
-        h, w = self.base.height(), self.base.width()
-        if h < 1 or w < 1:
-            return False
-        if (self._heal_mask is None
-                or self._heal_mask.shape != (h, w)
-                or self._heal_overlay is None
-                or self._heal_overlay.width() != w
-                or self._heal_overlay.height() != h):
-            self._heal_mask = np.zeros((h, w), dtype=np.uint8)
-            img = QImage(w, h, QImage.Format_ARGB32)
-            img.fill(0)
-            self._heal_overlay = img
-            stride = max(1, img.bytesPerLine() // 4)
-            view = np.frombuffer(img.bits(), dtype=np.uint8).reshape(h, stride, 4)
-            self._heal_overlay_view = view[:, :w, :]
-            self._heal_has_mask = False
-        return True
-
-    def _heal_dab(self, pos: QPoint) -> None:
-        """在掩码与红色遮罩上同时画一个圆盘（只动局部窗口）。"""
-        if not self._heal_ensure_overlay():
-            return
-        h, w = self._heal_mask.shape
-        r = max(2, int(self._heal_size) // 2)
-        x0 = max(0, pos.x() - r)
-        x1 = min(w, pos.x() + r + 1)
-        y0 = max(0, pos.y() - r)
-        y1 = min(h, pos.y() + r + 1)
-        if x0 >= x1 or y0 >= y1:
-            return
-        yy, xx = np.ogrid[y0:y1, x0:x1]
-        disk = ((xx - pos.x()) ** 2 + (yy - pos.y()) ** 2) <= r * r
-        if not bool(disk.any()):
-            return
-        self._heal_mask[y0:y1, x0:x1][disk] = 255
-        if self._heal_overlay_view is not None:
-            self._heal_overlay_view[y0:y1, x0:x1][disk] = (0, 0, 255, 110)
-        self._heal_has_mask = True
-
-    def _heal_dab_line(self, p0: QPoint, p1: QPoint) -> None:
-        """两点之间补点，避免快速拖动时涂抹轨迹出现断点。"""
-        dx, dy = p1.x() - p0.x(), p1.y() - p0.y()
-        dist = float(np.hypot(dx, dy))
-        if dist <= 0.5:
-            self._heal_dab(p1)
-            return
-        step = max(2.0, float(max(2, int(self._heal_size) // 2)) * 0.5)
-        n = max(1, int(dist / step))
-        for i in range(1, n + 1):
-            t = i / n
-            self._heal_dab(QPoint(int(round(p0.x() + dx * t)),
-                                  int(round(p0.y() + dy * t))))
-
-    def _heal_clear_mask(self, reset_status: bool = True) -> None:
-        """清空涂抹掩码与遮罩（不改变底图）。"""
-        self._heal_mask = None
-        self._heal_overlay = None
-        self._heal_overlay_view = None
-        self._heal_has_mask = False
-        self._heal_stroke_last = None
-        if reset_status:
-            self._heal_set_status("")
-
-    def _heal_set_status(self, key: str) -> None:
-        sp = getattr(self, "style_panel", None)
-        if sp is not None and hasattr(sp, "set_heal_status"):
-            sp.set_heal_status(key)
-
-    def clear_heal(self) -> None:
-        """面板「清除涂抹」：只清红色遮罩，底图不变。"""
-        if self._tool != "heal":
-            return
-        self._heal_clear_mask(reset_status=False)
-        self._heal_set_status(HEAL_MSG_CLEARED)
-        self.update()
-
-    def apply_heal(self) -> bool:
-        """面板「去除涂抹区域」：修复涂抹区域，结果替换底图。
-
-        VA56.0-AI：自动模式按涂抹区纹理选择——纯色/渐变走 VA55.4 反解，
-        文字/表格/复杂纹理走本机 LaMa AI 修补（后台线程，不卡界面）；
-        也可手动选「AI 智能修补」强制走 AI。AI 不可用时退回反解 / inpaint。
-        执行前把当前底图压入撤销栈（Ctrl+Z 可恢复），完成后清空涂抹遮罩。
-        """
-        if self._tool != "heal":
-            return False
-        if not require_pro(self):
-            return False
-        if getattr(self, "_heal_ai_busy", False):
-            return False
-        if not self._heal_has_mask or self._heal_mask is None:
-            self._heal_set_status(HEAL_MSG_EMPTY)
-            self.update()
-            return False
-        import retouch
-        ratio = retouch.mask_ratio(self._heal_mask)
-        method = self._heal_method
-        use_ai = method == "ai"
-        if method == "auto":
-            try:
-                import ai_inpaint, matting
-                arr = matting.qimage_to_bgra(self.base)
-                use_ai = ai_inpaint.should_use_ai(
-                    arr[..., :3][..., ::-1], self._heal_mask)
-            except Exception:
-                use_ai = False
-        if use_ai:
-            try:
-                import ai_inpaint
-                if ai_inpaint.model_available():
-                    return self._start_heal_ai(ratio)
-            except Exception:
-                pass
-        return self._heal_apply_sync(ratio, method)
-
-    def _heal_apply_sync(self, ratio: float, method: str) -> bool:
-        """同步执行反解 / inpaint 修补。"""
-        import retouch
-        result, how = retouch.remove_mask(
-            self.base, self._heal_mask, method=method)
-        if result is None:
-            self._heal_set_status(HEAL_MSG_FAIL)
-            self.update()
-            return False
-        self._finish_heal_apply(result, how, ratio)
-        return True
-
-    def _start_heal_ai(self, ratio: float) -> bool:
-        """后台线程跑本机 LaMa，界面保持可响应并显示等待提示。"""
-        self._heal_ai_busy = True
-        self._heal_ai_ratio = ratio
-        self._heal_set_status(HEAL_MSG_AI_RUNNING)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        self.update()
-        th = QThread(self)
-        wk = _AiHealWorker(self.base, self._heal_mask)
-        wk.moveToThread(th)
-        th.started.connect(wk.run)
-        wk.done.connect(self._finish_heal_ai)
-        th.finished.connect(th.deleteLater)
-        wk.done.connect(wk.deleteLater)
-        self._heal_ai_thread = th
-        self._heal_ai_worker = wk
-        th.start()
-        return True
-
-    def _finish_heal_ai(self, result, how: str) -> None:
-        """AI 修补结束回调（主线程）。"""
-        QApplication.restoreOverrideCursor()
-        self._heal_ai_busy = False
-        ratio = getattr(self, "_heal_ai_ratio", 0.0)
-        if result is None:
-            self._heal_set_status(HEAL_MSG_FAIL)
-            self.update()
-            return
-        self._finish_heal_apply(result, how, ratio)
-
-    def _finish_heal_apply(self, result, how: str, ratio: float) -> None:
-        """统一的撤销栈 / 底图替换 / 遮罩清理与状态提示。"""
-        self._push_image_snapshot()
-        self.base = result
-        self._heal_clear_mask(reset_status=False)
-        if how == "unblend":
-            self._heal_set_status(HEAL_MSG_UNBLEND)
-        elif how == "ai":
-            self._heal_set_status(HEAL_MSG_AI)
-        else:
-            # 涂抹范围过大时修补效果通常不好，明确提示撤销后缩小范围重试
-            self._heal_set_status(HEAL_MSG_LARGE if ratio >= 0.5 else HEAL_MSG_OK)
-        self._fit()
-        self._refresh_style_panel()
-        self._place_style_panel()
-        self.style_panel.show()
-        self.style_panel.raise_()
-        self._place_toolbar()
-        self.update()
-
-    def _matte_update(self) -> None:
-        """松开笔刷后自动重算：用种子迭代 GrabCut，刷新边缘高亮。"""
-        if self._matte_gc is None or not self._matte_dirty:
-            return
-        import matting
-        res = matting.refine_subject(
-            self._matte_source or self.base, self._matte_gc,
-            self._matte_add, self._matte_rm)
-        if res is not None:
-            self._matte_gc, self._matte_preview = res
-        self._matte_dirty = False
-        self._matte_rebuild_overlay()
-        self.update()
-
-    def _matte_rect_arg(self):
-        """兼容旧接口：现流程不再使用矩形选区，恒返回 None（全图）。"""
-        return None
 
     # ------------------------------------------------------------ 鼠标
     def mouseDoubleClickEvent(self, ev) -> None:
@@ -2373,14 +1556,6 @@ class Canvas(QWidget):
             self.update()
             return
 
-    def _begin_arrow_reshape(self, hit) -> None:
-        s, which = hit
-        if s is not self._selected:
-            self._selected = s
-            self._on_select_changed()
-        self._mode = "reshaping_arrow"
-        self._reshape_arrow = s
-        self._reshape_which = which
 
     # ------------------------------------------------------------ 重绘节流
     def _repaint(self) -> None:
@@ -2647,257 +1822,8 @@ class Canvas(QWidget):
         y = max(8, self.height() - tb.height() - 16)
         self.toolbar.setGeometry(x, y, tb.width(), tb.height())
 
-    def _place_ocr_panel(self) -> None:
-        """识别中 / 降级用的整块文本面板，居中靠下（显示前也会调用）。"""
-        self.ocr_panel.adjustSize()
-        ow = min(self.width() - 20, self.ocr_panel.sizeHint().width())
-        oh = min(self.height() - 60, self.ocr_panel.sizeHint().height())
-        ow, oh = max(240, ow), max(120, oh)
-        x = max(10, (self.width() - ow) // 2)
-        y = max(8, self.height() - oh - 16)
-        self.ocr_panel.setGeometry(x, y, ow, oh)
-
-    # ------------------------------------------------------------ 取字
-    def _ocr_active(self) -> bool:
-        """识别中 / 结果展示中：画布的鼠标键盘交互让给取字层或结果面板。"""
-        return self.ocr_panel.isVisible() or self.ocr_layer.isVisible()
-
-    def _hide_ocr_panel(self) -> None:
-        """复制完成 / 点返回 / Esc：收起取字层，恢复工具条与正常编辑态。"""
-        self.ocr_panel.hide()
-        self.ocr_layer.hide()
-        self._ocr_lines = []
-        self._ocr_backend = ""
-        self._place_toolbar()
-        self.toolbar.show()
-        self.toolbar.raise_()
-        self._place_style_panel()
-        if self._selected is not None and self._style_panel_allowed():
-            self.style_panel.show()
-            self.style_panel.raise_()
-        else:
-            self.style_panel.hide()
-        self.setCursor(Qt.ArrowCursor)   # v36：退出取字回到箭头（按工具悬停态再更新）
-        self.setFocus()
-        self.update()
-
-    def _place_ocr_layer(self) -> None:
-        """按当前视图缩放，把每一行文字重新盖回它在图里的位置。"""
-        if not self._ocr_lines:
-            return
-        self.ocr_layer.setGeometry(0, 0, self.width(), self.height())
-        self.ocr_layer.set_lines_view(
-            self._ocr_lines, self.view_scale, self.off_x, self.off_y, self._ocr_backend
-        )
-        self._place_ocr_bar()
-
-    def _place_ocr_bar(self) -> None:
-        """取字工具条优先放窗口顶部；若压住文字行就改放底部。"""
-        bar = self.ocr_layer.bar
-        bar.adjustSize()
-        hint = bar.sizeHint()
-        w = max(360, min(hint.width(), self.width() - 16))
-        h = max(34, hint.height())
-        x = max(8, (self.width() - w) // 2)
-
-        def overlap(y: int) -> int:
-            r = QRect(x, y, w, h)
-            total = 0
-            for block in self.ocr_layer._blocks:
-                inter = r.intersected(block.geometry())
-                total += max(0, inter.width()) * max(0, inter.height())
-            return total
-
-        y = min((8, max(8, self.height() - h - 8)), key=overlap)
-        bar.setGeometry(x, y, w, h)
-        bar.raise_()
-
-    def show_ocr_busy(self) -> None:
-        self._ocr_cancelled = False
-        self._commit_text()
-        self.toolbar.hide()
-        self.style_panel.hide()
-        self.ocr_layer.hide()
-        self.ocr_panel.set_busy()
-        self._place_ocr_panel()
-        self.ocr_panel.show()
-        self.ocr_panel.raise_()
-
-    def show_ocr_lines(self, lines: list, backend: str = "") -> None:
-        """方案 B：每行文字按识别框盖回原文位置，可就地拖选 / 复制。"""
-        if self._ocr_cancelled:
-            return
-        usable = [d for d in lines if isinstance(d, dict) and d.get("box")]
-        if not usable:
-            # 后端没有位置信息（Windows OCR / Tesseract 兜底）时降级成整块面板
-            self.show_ocr_text(_ocr_copy_text(lines), backend)
-            return
-        self._commit_text()
-        self.toolbar.hide()
-        self.style_panel.hide()
-        self.ocr_panel.hide()
-        self._ocr_lines = list(lines)
-        self._ocr_backend = backend
-        self._place_ocr_layer()
-        self.ocr_layer.show()
-        self.ocr_layer.raise_()
-        self.ocr_layer.arm()
-        self.setCursor(Qt.ArrowCursor)
-
-    def show_ocr_text(self, text: str, backend: str = "") -> None:
-        self.ocr_layer.hide()
-        self.ocr_panel.set_result(text, backend)
-        self._place_ocr_panel()
-        self.ocr_panel.show()
-        self.ocr_panel.raise_()
-        self.ocr_panel.focus_edit()
-
-    def show_ocr_message(self, msg: str) -> None:
-        if self._ocr_cancelled:
-            return
-        self.ocr_layer.hide()
-        self.ocr_panel.set_message(msg)
-        self._place_ocr_panel()
-        self.ocr_panel.show()
-        self.ocr_panel.raise_()
-
-    # ------------------------------------------------------------ 整图变换
-    @staticmethod
-    def _map_point(pt: QPoint, mode: str, w: int, h: int) -> QPoint:
-        """物理像素坐标 → 变换后坐标（w/h 为变换前的图尺寸）。"""
-        x, y = pt.x(), pt.y()
-        # 点/端点按像素中心换算（减 1），与 QImage 的旋转结果严格对齐；
-        # 矩形另用 _map_rect 的边界换算，两者差 1px 是正常的。
-        if mode == "cw":
-            return QPoint(h - 1 - y, x)
-        if mode == "ccw":
-            return QPoint(y, w - 1 - x)
-        if mode == "flip_h":
-            return QPoint(w - 1 - x, y)
-        return QPoint(x, h - 1 - y)                        # flip_v
-
-    @staticmethod
-    def _map_point_f(pt: QPointF, mode: str, w: int, h: int) -> QPointF:
-        """浮点版坐标映射：文字包围盒中心用它换算，避免基线起点取整偏差。"""
-        x, y = pt.x(), pt.y()
-        if mode == "cw":
-            return QPointF(h - 1 - y, x)
-        if mode == "ccw":
-            return QPointF(y, w - 1 - x)
-        if mode == "flip_h":
-            return QPointF(w - 1 - x, y)
-        return QPointF(x, h - 1 - y)                    # flip_v
-
-    @classmethod
-    def _map_rect(cls, r: QRect, mode: str, w: int, h: int) -> QRect:
-        """矩形随整图变换；旋转 90° 时宽高互换。"""
-        x, y, rw, rh = r.x(), r.y(), r.width(), r.height()
-        if mode == "cw":
-            return QRect(int(round(h - y - rh)), int(round(x)), int(round(rh)), int(round(rw)))
-        if mode == "ccw":
-            return QRect(int(round(y)), int(round(w - x - rw)), int(round(rh)), int(round(rw)))
-        if mode == "flip_h":
-            return QRect(int(round(w - x - rw)), int(round(y)), int(round(rw)), int(round(rh)))
-        return QRect(int(round(x)), int(round(h - y - rh)), int(round(rw)), int(round(rh)))
-
-    def transform_image(self, mode: str) -> None:
-        """整图变换：底图 + 全部标注坐标一起变，导出仍是全分辨率。
-
-        mode: cw 顺时针 90° / ccw 逆时针 90° / flip_h 左右镜像 / flip_v 上下镜像。
-        变换进撤销栈，Ctrl+Z 可恢复。文字标注跟着底图一起旋转（不再保持水平），
-        矩形 / 椭圆自身的角度保持不变——它们的几何已由外接矩形映射完成旋转。
-        """
-        if self.base.isNull() or mode not in ("cw", "ccw", "flip_h", "flip_v"):
-            return
-        if not require_pro(self):
-            return
-        if self._ocr_active():
-            self._hide_ocr_panel()
-        self._commit_text()
-        self._draft = None
-        self._mode = "idle"
-        self._selected = None
-        self.style_panel.hide()
-        self._heal_clear_mask(reset_status=False)
-
-        w, h = self.base.width(), self.base.height()
-        self._transform_snapshots.append(
-            (self.base.copy(), [self._clone(s) for s in self.shapes])
-        )
-        self._op_stack.append("transform")
-
-        if mode == "cw":
-            tf = QTransform().rotate(90)
-        elif mode == "ccw":
-            tf = QTransform().rotate(-90)
-        elif mode == "flip_h":
-            tf = QTransform(-1, 0, 0, 1, w, 0)
-        else:
-            tf = QTransform(1, 0, 0, -1, 0, h)
-        self.base = self.base.transformed(tf)
-
-        # 布尔结果自带 path：用与 _map_point_f 完全一致的仿射变换映射，
-        # 保证与底图/其它标注严格对齐（含 1px 的像素中心偏移）。
-        if mode == "cw":
-            ptf = QTransform(0, 1, -1, 0, h - 1, 0)
-        elif mode == "ccw":
-            ptf = QTransform(0, -1, 1, 0, 0, w - 1)
-        elif mode == "flip_h":
-            ptf = QTransform(-1, 0, 0, 1, w - 1, 0)
-        else:
-            ptf = QTransform(1, 0, 0, -1, 0, h - 1)
-
-        for s in self.shapes:
-            sp = getattr(s, "path", None)
-            if sp is not None and not sp.isEmpty():
-                s.path = ptf.map(sp)
-            if s.rect is not None and s.kind in ("rect", "ellipse", "mosaic"):
-                s.rect = self._map_rect(s.rect, mode, w, h)
-            if s.start is not None:
-                s.start = self._map_point(s.start, mode, w, h)
-            if s.end is not None:
-                s.end = self._map_point(s.end, mode, w, h)
-            if s.points:
-                s.points = [self._map_point(p, mode, w, h) for p in s.points]
-            if s.pos is not None:
-                if s.kind == "text":
-                    # 文字：按「包围盒中心」映射，字形再跟着底图转 90°。
-                    # 只搬基线起点会让旋转后的文字偏离原位置；以中心为基准
-                    # 旋转不改变中心，所以映射中心 + 保持相对偏移最稳。
-                    box = shape_text_box(s)
-                    c = QRectF(box).center()
-                    offset = QPointF(s.pos) - c
-                    s.pos = (self._map_point_f(c, mode, w, h) + offset).toPoint()
-                    old = shape_angle(s)
-                    if mode == "cw":
-                        s.angle = normalize_angle(old + 90)
-                    elif mode == "ccw":
-                        s.angle = normalize_angle(old - 90)
-                    else:
-                        # 镜像：字形不做反字（仍可读），只把方向按镜像取负
-                        s.angle = normalize_angle(-old)
-                else:
-                    s.pos = self._map_point(s.pos, mode, w, h)
-            # 马赛克缓存取自旧图，变换后必须丢弃重算
-            if hasattr(s, "_mosaic_cache"):
-                delattr(s, "_mosaic_cache")
-
-        self._fit()
-        self._place_toolbar()
-        self.update()
 
     # ------------------------------------------------------------ VA54 裁剪 / 抠图
-    def _push_image_snapshot(self) -> None:
-        """整图变换（裁剪 / 抠图）进撤销栈，Ctrl+Z 可恢复。"""
-        self._commit_text()
-        self._draft = None
-        self._mode = "idle"
-        self._selected = None
-        self.style_panel.hide()
-        self._transform_snapshots.append(
-            (self.base.copy(), [self._clone(s) for s in self.shapes])
-        )
-        self._op_stack.append("transform")
 
     def apply_clip(self) -> bool:
         """形状裁剪：对选中的封闭区域生成 alpha 遮罩，走授权闸门。"""
@@ -2949,53 +1875,6 @@ class Canvas(QWidget):
         self.undo()
         return True
 
-    def apply_matte(self) -> bool:
-        """确认执行抠图：把当前选区（含笔刷加选/减选结果）应用到 alpha。"""
-        if not require_pro(self):
-            return False
-        import matting
-        if self._matte_preview is None:
-            return False
-        if self._matte_source is None:
-            self._matte_source = self.base.copy()
-        self._push_image_snapshot()
-        if self._matte_soft is not None:
-            self.base = matting.apply_soft_alpha(
-                self._matte_source, self._matte_soft)
-        else:
-            self.base = matting.apply_subject_alpha(
-                self._matte_source, self._matte_preview)
-        self._matte_active = True
-        self._matte_overlay = None
-        if hasattr(self.style_panel, "set_matte_stage"):
-            self.style_panel.set_matte_stage(True)
-        self.update()
-        return True
-
-    def refine_matte(self, mode: str) -> bool:
-        """边缘优化：细化 / 去白边，走授权闸门。"""
-        if not require_pro(self) or not self._matte_active:
-            return False
-        import matting
-        if mode == "refine":
-            self.base = matting.refine_edges(self.base, 2)
-        elif mode == "dewhite":
-            self.base = matting.remove_white_fringe(self.base, 3)
-        else:
-            return False
-        self.update()
-        return True
-
-    def finish_matte(self) -> bool:
-        """完成抠图：退出笔刷修正态，清掉选区与抠图底图。"""
-        if not self._matte_active:
-            return False
-        self._matte_active = False
-        self._matte_clear_sel()
-        self._selected = None
-        self._on_select_changed()
-        self.update()
-        return True
 
     # -------------------------------------------------------------- 合成
     def compose(self) -> QImage:
@@ -3051,25 +1930,6 @@ class _TopBar(QWidget):
                 self._window.showNormal()
             else:
                 self._window.showMaximized()
-
-
-class _AiHealWorker(QObject):
-    """后台线程执行本机 LaMa 修补，避免 CPU 推理期间界面卡死。"""
-
-    done = Signal(object, str)
-
-    def __init__(self, img: QImage, mask):
-        super().__init__()
-        self._img = img.copy()
-        self._mask = mask.copy()
-
-    def run(self) -> None:
-        try:
-            import retouch
-            res, how = retouch.remove_mask(self._img, self._mask, method="ai")
-            self.done.emit(res, how)
-        except Exception:
-            self.done.emit(None, "")
 
 
 class EditorWindow(QMainWindow):

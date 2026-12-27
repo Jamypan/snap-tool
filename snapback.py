@@ -953,7 +953,6 @@ def stitch_scroll(
     hide_overlays: bool = True,
     bottom_guard: int = 32,
     detect_fixed: bool = True,
-    overshoot_ratio: float = 0.9,
     max_overshoot_fixes: int = 6,
 ) -> tuple[Image.Image, dict]:
     """

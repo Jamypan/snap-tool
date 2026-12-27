@@ -9,14 +9,13 @@ selftest_backend.py —— 后端能力验证脚本（不需要 GUI）。
 """
 from __future__ import annotations
 
-import io
 import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import snapback
-from snapback import ScreenRect, find_vertical_overlap
+from snapback import find_vertical_overlap
 
 PASS, FAIL = "PASS", "FAIL"
 results: list[tuple[str, str, str]] = []
@@ -81,7 +80,6 @@ def test_stitch_logic() -> None:
     """复刻 stitch_scroll 的拼接数学，验证能否无损还原。"""
     tall = make_tall_image()
     full = np.array(tall)
-    width = full.shape[1]
 
     frame_rows = 500
     step = 380          # 每帧滚动 380 行，保留 120 行重叠

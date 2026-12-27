@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-import os
 import sys
 import threading
 from pathlib import Path
@@ -63,10 +62,6 @@ def _get_session():
 
 def model_available() -> bool:
     return model_path().is_file()
-
-
-def is_loaded() -> bool:
-    return _sess is not None
 
 
 def inpaint_bgr(bgr_u8: np.ndarray, mask: np.ndarray) -> np.ndarray | None:

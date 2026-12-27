@@ -20,7 +20,7 @@ import re
 import sys
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt, QDateTime, QTimer
+from PySide6.QtCore import QDateTime, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,

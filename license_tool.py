@@ -24,7 +24,6 @@ import sys
 from license_core import (
     INVITE_DEADLINE,
     _deadline_passed,
-    activate,
     machine_code,
     make_activation_code,
     make_invite_code,

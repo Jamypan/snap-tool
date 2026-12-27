@@ -1213,15 +1213,6 @@ _ROWS.update({
         "Auf Desktop anheften · verschiebbar",
         "Fijar al escritorio · mover y zoom",
     ),
-    "点击修改，立即生效": (
-        "点击修改，立即生效", "點擊修改，立即生效",
-        "Click to change · takes effect now",
-        "クリックで変更 · すぐ反映",
-        "클릭하여 변경 · 즉시 적용",
-        "Cliquez pour modifier · effet immédiat",
-        "Klicken zum Ändern · sofort wirksam",
-        "Clic para cambiar · efecto inmediato",
-    ),
     "独立于截图热键": (
         "独立于截图热键", "獨立於截圖熱鍵",
         "Separate from the capture hotkey",

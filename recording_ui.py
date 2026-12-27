@@ -15,26 +15,22 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QRadioButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from i18n import LANG, t
+from i18n import t
 from recording_settings import (
-    AUDIO_SAVE_KEYS,
     EXPORT_FORMATS,
     FPS_CHOICES,
     PIP_POSITIONS,
@@ -49,13 +45,11 @@ from recording_settings import (
     load_rec_mode,
     load_save_dir,
     save_audio_flags,
-    save_audio_mode,
     save_audio_save,
     save_camera_flags,
     save_export_format,
     save_fps,
     save_rec_mode,
-    save_save_dir,
 )
 from ui_theme import (
     CREAM,
@@ -65,13 +59,10 @@ from ui_theme import (
     INK3,
     LINE,
     ORANGE,
-    SOFT,
     Card,
     PanelRow,
     RowPicker,
     group_title,
-    icon,
-    label,
 )
 
 REC_MODES = ("rect", "window", "fullscreen")

@@ -19,7 +19,12 @@ SnapTool.spec —— 截屏助手 Windows 绿色版构建配置
     包元数据 / 未使用的扩展。3 个 OCR 模型、cv2.pyd、Qt6Core/Gui/Widgets、
     OpenSSL 运行库一律保留，功能不变。optimize 保持 0（numpy 需要 docstring）。
 """
+import os
+
 from PyInstaller.utils.hooks import collect_all
+
+# 离线构建用的占位模块目录（里面只有 requests 的最小替身，见 _build_stubs/requests.py）
+_STUB_DIR = os.path.join(SPECPATH, '_build_stubs')
 
 # ---- 数据 / 二进制 / 隐藏导入 ----------------------------------------------
 datas = [
@@ -88,11 +93,18 @@ excludes = [
     # onnxruntime，不需要这些。若不排除，PyInstaller 会把 2700+ 模块收进包里，
     # 体积从 ~356MB 虚增到 ~467MB，7z 第二分卷逼近 Gitee 100MB 上限。
     'transformers', 'huggingface_hub', 'tokenizers', 'hf_xet',
+    # VA56.1 离线瘦身：程序不联网（检查更新只调用系统浏览器打开网页），
+    # RapidOCR 只在加载网络图片时才用 requests，这里用 _build_stubs/requests.py
+    # 顶替它，连带去掉 urllib3 / OpenSSL / 字符集检测等一整套网络依赖。
+    'urllib3', 'idna', 'certifi', 'chardet', 'charset_normalizer',
+    'cryptography', 'ssl', '_ssl', '_hashlib', 'http', 'requests.packages',
+    # 用不到 QtNetwork（PySide6/__init__.py 里对它的导入在 try/except 中）
+    'PySide6.QtNetwork',
 ]
 
 a = Analysis(
     ['snap.py'],
-    pathex=[],
+    pathex=[_STUB_DIR],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -139,6 +151,10 @@ _drop_binaries = (
     # --- 间接依赖里用不到的大体积扩展 ---
     'pil/_avif',                              # Pillow AVIF 插件，程序只读写 PNG/JPG/WEBP/ICO
     'cryptography/hazmat/bindings/_rust',     # 离线程序不用 TLS / 证书
+    # --- VA56.1 离线瘦身：网络栈与 QtNetwork 已整体排除 ---
+    'opencv_videoio_ffmpeg4100',              # headless OpenCV 自带的 ffmpeg（本工具用系统自带 ffmpeg.exe）
+    'qt6network', 'qtnetwork.pyd',
+    'libcrypto-3-x64.dll', 'libssl-3-x64.dll',  # 仅 _ssl/_hashlib 需要；hashlib 走 Python 内置实现
 )
 a.binaries = [
     entry for entry in a.binaries

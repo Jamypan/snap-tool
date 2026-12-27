@@ -312,7 +312,7 @@ def ask_save_path(default: Path, title: str, parent=None) -> str | None:
         (t("JPEG 图片"), "*.jpg"),
     ]
     try:
-        from folder_picker import FolderPickerUnavailable, pick_save_file
+        from folder_picker import pick_save_file
         owner = 0
         if parent is not None:
             try:

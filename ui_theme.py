@@ -10,9 +10,7 @@
 """
 from __future__ import annotations
 
-import math
-
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -83,8 +81,7 @@ def ui_font(size: int = 9, weight: int = 400, bold: bool = False) -> QFont:
     return f
 
 
-def apply_shadow(widget: QWidget, blur: int = 34, dy: int = 12, alpha: int = 46,
-                 spread: int = 0) -> QGraphicsDropShadowEffect:
+def apply_shadow(widget: QWidget, blur: int = 34, dy: int = 12, alpha: int = 46) -> QGraphicsDropShadowEffect:
     """给控件挂一层柔和投影（设计稿的 0 18px 44px rgba(50,40,30,.18)）。"""
     eff = QGraphicsDropShadowEffect(widget)
     eff.setBlurRadius(blur)

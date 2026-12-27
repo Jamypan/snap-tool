@@ -16,8 +16,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -32,19 +30,14 @@ from PySide6.QtWidgets import (
 
 from hotkeys import CAPTURE_MODES, Hotkey, mode_label
 from i18n import LANG, app_name, language_choices, language_label, t
-from i18n_docs import about_html, cli_help, cli_help_html, help_html
+from i18n_docs import about_html, cli_help_html, help_html
 from lic_ui import LicensePanel
 from license_core import CONTACT_EMAIL, daily_free_left, is_pro
 from recording_ui import RecordPanel
 from ui_theme import (
-    BAR_HEIGHT,
-    BAR_RADIUS,
-    BTN_RADIUS,
-    BTN_SIZE,
     CREAM,
     FONT_QSS,
     GREEN,
-    HOVER,
     INK,
     INK2,
     INK3,
@@ -54,11 +47,9 @@ from ui_theme import (
     PICK_W,
     SOFT,
     Card,
-    IconButton,
     PanelRow,
     PillButton,
     RowPicker,
-    apply_shadow,
     group_title,
     paint_icon,
 )
@@ -66,7 +57,7 @@ from ui_theme import (
 # 常量保留简体中文：配置目录名、exe 名、自检与旧版脚本都依赖它，
 # 界面上显示的程序名统一用随语言变化的 app_name()。
 APP_NAME = "截屏助手"
-APP_VERSION = "VA56.0-AI"       # 「关于」窗口显示的版本号；改版本只改这一处
+APP_VERSION = "VA56.1"           # 「关于」窗口显示的版本号；改版本只改这一处
 # 邮箱统一在 license_core 定义，lic_ui 与 snapui 共用（避免循环导入）。
 
 # 画笔平滑度档位显示文案（key 用中文原文，走 i18n 翻译）
@@ -82,13 +73,6 @@ PEN_SMOOTH_SHORT = {"off": "关闭", "low": "轻度", "medium": "中等", "high"
 APP_ICON_FILE = "app.ico"
 AVATAR_FILE = "assets/avatar-pan.webp"
 ABOUT_AVATAR_HEIGHT = 260
-
-MODE_DESC = {
-    "rect": "拖动鼠标框选任意区域",
-    "window": "移动鼠标点选一个窗口",
-    "fullscreen": "整个屏幕（含多显示器）",
-}
-
 
 def resource_path(name: str) -> Path:
     """返回随程序分发的资源路径（源码目录 / PyInstaller 的 _MEIPASS）。"""
@@ -561,32 +545,6 @@ class LogoButton(QPushButton):
         p.end()
 
 
-class _BarCard(Card):
-    """悬浮条卡片：空白处按住可拖动整条（按钮区域正常点击）。"""
-
-    def __init__(self, parent: QWidget, on_drag) -> None:
-        super().__init__(parent, radius=BAR_RADIUS, bg=CREAM, border="#ffffff")
-        self._on_drag = on_drag
-        self._from: QPoint | None = None
-        self.setCursor(Qt.SizeAllCursor)
-
-    def mousePressEvent(self, ev) -> None:  # noqa: N802
-        if ev.button() == Qt.LeftButton:
-            self._from = ev.globalPosition().toPoint()
-        super().mousePressEvent(ev)
-
-    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
-        if self._from is not None and (ev.buttons() & Qt.LeftButton):
-            pos = ev.globalPosition().toPoint()
-            self._on_drag(pos - self._from)
-            self._from = pos
-        super().mouseMoveEvent(ev)
-
-    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
-        self._from = None
-        super().mouseReleaseEvent(ev)
-
-
 class CommandPanel(QWidget):
     """完整命令面板 —— 从 v39 起就是程序的主窗口本体（设计稿第 2 屏）。
 
@@ -747,7 +705,7 @@ class CommandPanel(QWidget):
         self._lbl_edit = group_title("", self.card)
         group(left, "g_edit", self._lbl_edit)
         # VA55.0：打开本机图片——直接进入编辑器用智能抠图 / 修复画笔（去水印）
-        open_row = add(left, "open_image", "folder", "打开图片",
+        add(left, "open_image", "folder", "打开图片",
                        "选择本机图片进入编辑器 · 抠图 / 去水印",
                        lambda: owner.open_image_requested.emit(), "Ctrl+O")
         ocr_row = add(left, "ocr", "text", "OCR 取字", "识别选区文字 · 离线 RapidOCR",
@@ -1362,12 +1320,6 @@ class HelpWindow(QDialog):
     def retranslate_ui(self, _code: str = "") -> None:
         self._close_btn.setText(t("关闭"))
         self.show_topic(self._topic)
-
-
-CLI_HELP_HTML = "<html><body style=\"font-family:'Microsoft YaHei';font-size:13px;\">" \
-    "<h2>命令行参数</h2><pre style=\"font-family:Consolas,'Microsoft YaHei';font-size:13px;\">" \
-    + CLI_HELP.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") \
-    + "</pre></body></html>"
 
 
 # ---------------------------------------------------------------------------

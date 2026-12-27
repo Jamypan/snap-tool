@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from i18n import LANG, t
 from clipboard_image import put_text
 from license_core import (
-    CONTACT_EMAIL, activate, daily_free_left, import_license_file, is_pro,
+    CONTACT_EMAIL, activate, import_license_file, is_pro,
     display_machine_code,
 )
 
