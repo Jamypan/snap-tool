@@ -199,7 +199,8 @@ def test_v549_magnetic_lasso() -> None:
     ok_esc = bool(had and not cv._matte_outline_pending
                   and cv._mode == "idle" and not cv._matte_outline_pts)
 
-    # 5) 带孔主体：轮廓包住背景孔洞时，孔洞不得被强制判为主体
+    # 5) 远离边界的像素不参与重算（VA56.2）：轮廓内深处颜色接近背景也强制保留，
+    #    只有轮廓附近的窄带由 AI/GrabCut 细化，不会被整图重算挖出空洞。
     ring = QImage(sz, sz, QImage.Format_ARGB32)
     ring.fill(0xff303030)
     ra = np.frombuffer(ring.bits(), dtype=np.uint8).reshape(sz, sz, 4)
@@ -208,12 +209,13 @@ def test_v549_magnetic_lasso() -> None:
     ol = matting.outline_to_mask(sz, sz,
                                  [(70, 70), (230, 70), (230, 230), (70, 230)])
     rr = matting.guide_by_outline(ring, ol, None)
-    ok5 = bool(rr and rr[0][100, 100] == 255 and rr[0][150, 150] == 0)
+    ok5 = bool(rr and rr[0][100, 100] == 255 and rr[0][150, 150] == 255
+               and rr[0][10, 10] == 0)
 
-    record("V549 磁性套索（边界吸附/插值/画布贴边/退格删点/点击闭合/Esc取消/孔洞剔除）",
+    record("V549 磁性套索（边界吸附/插值/画布贴边/退格删点/点击闭合/Esc取消/远处像素不重算）",
            all([ok1, ok2, ok3, ok4, ok_backspace, ok4b, ok_esc, ok5]),
            f"边缘图={ok1} 吸附={ok2} 插值={ok3} 贴边={ok4} "
-           f"退格={ok_backspace} 闭合={ok4b} Esc={ok_esc} 孔洞={ok5}")
+           f"退格={ok_backspace} 闭合={ok4b} Esc={ok_esc} 远处保留={ok5}")
 
 
 def test_v550_hybrid_edge_and_bool_range() -> None:

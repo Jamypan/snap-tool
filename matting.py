@@ -256,6 +256,8 @@ def guide_by_outline(img: QImage, outline_mask: np.ndarray,
     outline_mask 是 0/255 的闭合轮廓填充掩码（见 outline_to_mask）。
     ai_result 为可选 (soft, preview)（来自 ai_matting.segment）；传 None 或
     模型不可用时只用 GrabCut，保证功能不中断。
+    VA56.2：只对轮廓内外约 16px 的窄带做细化；轮廓内部远离边界的像素强制
+    保留，外部远离边界的像素强制排除，不再整图重算。
 
     返回 ``(preview, soft, gc, engine)``：engine 为 "ai" 或 "grabcut"，标明
     最终采用哪条路径；soft 为连续 alpha（AI）或二值 alpha（GrabCut）；gc 为
@@ -271,31 +273,51 @@ def guide_by_outline(img: QImage, outline_mask: np.ndarray,
         return None
     bgr = np.ascontiguousarray(arr[:, :, :3])
 
-    # GrabCut 先验：轮廓内=可能前景，轮廓外=背景，外扩环带=过渡。
-    # VA54.8：不再设任何「确定前景」。实测原先把内缩核心强制设为 GC_FGD
-    # 会把轮廓里包进的背景孔洞（如羊角卷曲中间的空隙）也锁成主体；
-    # 只给可能前景、让 GrabCut 按颜色自己判别，方块与带孔环都能正确分开。
-    ring = cv2.dilate(ol, np.ones((15, 15), np.uint8))
+    # VA56.2（磁性套索修复）：只让「轮廓附近的一条窄带」参与边缘细分，远离
+    # 轮廓的像素不再交给 GrabCut / AI 重新判定——轮廓内部深处的像素一律保留，
+    # 外部远处的像素一律排除。旧实现把整张图交给 GrabCut 与 AI 打分，主体内部
+    # 与背景颜色相近的大块区域（远离边界的像素）会被误判成背景从选区里剔除。
+    # 这里的带 = 轮廓内外各 band 像素（与磁性套索吸附半径相当）。
+    band = 16
+    if not np.any(ol):
+        return None
+    inside = ol > 0
+    d_in = cv2.distanceTransform(ol, cv2.DIST_L2, 3)
+    d_out = cv2.distanceTransform(255 - ol, cv2.DIST_L2, 3)
+    deep_in = d_in > band          # 轮廓内部、远离边界的像素：强制保留
+    far_out = d_out > band         # 轮廓外部、远离边界的像素：强制排除
+    keep_zone = ~far_out           # 参与判定的范围：轮廓内 + 外侧窄带
+
+    # GrabCut 先验：深处=确定前景，轮廓内=可能前景，外侧窄带=可能背景，
+    # 远处=确定背景；算完再把深处/远处强制按上述规则定死。
     gc = np.full((h, w), cv2.GC_BGD, dtype=np.uint8)
-    gc[ring > 0] = cv2.GC_PR_BGD
-    gc[ol > 0] = cv2.GC_PR_FGD
+    gc[keep_zone & ~inside] = cv2.GC_PR_BGD
+    gc[inside] = cv2.GC_PR_FGD
+    gc[deep_in] = cv2.GC_FGD
     gc_res = _grab_cut(bgr, gc, None, iters)
+    if gc_res is not None:
+        gc_res[deep_in] = cv2.GC_FGD
+        gc_res[far_out] = cv2.GC_BGD
     gc_prev = _preview_of(gc_res) if gc_res is not None else None
+    if gc_prev is not None:
+        gc_prev[deep_in] = 255
+        gc_prev[far_out] = 0
     # 兜底：GrabCut 若把前景全判没了，用轮廓本身作为该分支的选区。
     if gc_prev is not None and not np.any(gc_prev):
         gc_prev = ol.copy()
 
-    # AI 候选：在轮廓附近保留 AI 结果，给足过渡带——磁性套索吸附后轮廓
-    # 已贴边，AI 算对的边缘常会比手描轮廓外移几像素，原来的 5px 缓冲会
-    # 把正确边缘一刀切掉。放宽到约 10px，同时仍排除远处背景。
+    # AI 候选：只在轮廓附近窄带内保留 AI 结果，深处补成完整前景、远处清掉，
+    # 避免 AI 在轮廓内部留下的空洞或远处背景影响最终选区。
     ai_prev = None
     ai_soft = None
     if ai_result is not None:
         s, ap = ai_result
         if getattr(s, "shape", None) == (h, w) and getattr(ap, "shape", None) == (h, w):
-            keep = cv2.dilate(ol, np.ones((21, 21), np.uint8)) > 0
-            ai_soft = np.where(keep, np.asarray(s, dtype=np.uint8), 0).astype(np.uint8)
-            ai_prev = np.where(keep & (np.asarray(ap) > 0), 255, 0).astype(np.uint8)
+            s_arr = np.asarray(s, dtype=np.uint8)
+            ai_soft = np.where(keep_zone, s_arr, 0).astype(np.uint8)
+            ai_soft[deep_in] = 255
+            ai_prev = np.where(keep_zone & (np.asarray(ap) > 0), 255, 0).astype(np.uint8)
+            ai_prev[deep_in] = 255
             if not np.any(ai_prev):
                 ai_prev = None
                 ai_soft = None
@@ -314,7 +336,9 @@ def guide_by_outline(img: QImage, outline_mask: np.ndarray,
     score_ai = score(ai_prev)
     if score_ai >= score_gc and ai_prev is not None:
         return ai_prev, ai_soft, None, "ai"
-    return gc_prev, np.where(gc_prev > 0, 255, 0).astype(np.uint8), gc_res, "grabcut"
+    # 返回的底掩码与最终选区一致，后续笔刷沿它继续细化不会丢掉远处强制保留区
+    gc_out = np.where(gc_prev > 0, cv2.GC_FGD, cv2.GC_BGD).astype(np.uint8)
+    return gc_prev, np.where(gc_prev > 0, 255, 0).astype(np.uint8), gc_out, "grabcut"
 
 
 def boolean_select(preview: np.ndarray, outline: np.ndarray, op: str,

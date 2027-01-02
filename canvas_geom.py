@@ -414,6 +414,9 @@ class CanvasGeomMixin:
         self._selected = None
         self.style_panel.hide()
         self._heal_clear_mask(reset_status=False)
+        self._heal_cursor = None
+        # VA56.2：整图旋转/镜像后，之前的抠图选区与套索草稿都失效，必须清掉
+        self._matte_reset_session()
 
         w, h = self.base.width(), self.base.height()
         self._transform_snapshots.append(

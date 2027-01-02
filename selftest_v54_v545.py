@@ -216,7 +216,7 @@ def test_v54_shape_clip_matting() -> None:
            f"缺失={bad} 功能数={len(PRO_FEATURES)}")
 
     # V13 版本号
-    record("V13 版本号为 VA56.1", APP_VERSION == "VA56.1", APP_VERSION)
+    record("V13 版本号为 VA56.2", APP_VERSION == "VA56.2", APP_VERSION)
 
     # V14 JPG 透明区填白（PNG 保留真透明）
     import tempfile

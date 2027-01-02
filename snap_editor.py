@@ -206,6 +206,7 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
         self._heal_size = 28                 # 笔刷直径（图像像素）
         self._heal_method = "auto"           # auto | ai | unblend | telea | ns
         self._heal_ai_busy = False           # AI 修补后台运行中
+        self._heal_ai_cancel = False         # 等待期间离开修复画笔：丢弃迟到结果
         self._heal_ai_thread = None
         self._heal_ai_worker = None
         self._heal_mask = None               # np.uint8 (h, w)，255=待修补
@@ -414,6 +415,15 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
             self._heal_clear_mask(reset_status=False)
             self._heal_cursor = None
             self._heal_set_status("")
+            if self._mode == "heal_painting":
+                self._mode = "idle"
+                self._heal_stroke_last = None
+            if getattr(self, "_heal_ai_busy", False):
+                self._heal_ai_cancel = True
+        # VA56.2：离开抠图工具（或底图可能已被改写）时彻底结束本轮抠图会话，
+        # 否则残留的「已执行抠图/旧选区」会让修复画笔与抠图无法交替使用。
+        if key != "matte":
+            self._matte_reset_session()
         # VA54：切到非封闭绘制工具时退出「裁剪引导」流程
         if key not in ("rect", "ellipse", "polygon", "clip"):
             self._clip_pending = False
@@ -437,7 +447,9 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
             elif key == "matte":
                 self._clip_pending = False
                 self._selected = None
-                # VA54.1：进入抠图工具立即自动识别主体（不出选区时不抠图）
+                # VA56.2：进入抠图总是以当前底图重新识别，不沿用上次工具残留的
+                # 选区/二阶段状态（否则去水印之后再进抠图会直接沿用旧图选区）。
+                self._matte_reset_session()
                 self._matte_detect()
             elif key == "heal":
                 self._clip_pending = False
@@ -445,14 +457,15 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
                 # VA55.0：进入修复画笔——清空上一轮涂抹，准备重新画
                 self._heal_clear_mask(reset_status=False)
                 self._heal_set_status("")
+                self._heal_cursor = None
+                if self._mode == "heal_painting":
+                    self._mode = "idle"
+                    self._heal_stroke_last = None
             self._refresh_style_panel()
             self._place_style_panel()
             self.style_panel.show()
             self.style_panel.raise_()
             self.update()
-        elif key != "matte":
-            # VA54.1：离开抠图工具时清掉 PS 式选区与抠图底图
-            self._matte_clear_sel()
 
     def _style_panel_allowed(self) -> bool:
         """马赛克不需要样式面板：马赛克工具激活或选中马赛克标注时都不显示。"""
@@ -685,6 +698,12 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
                 # 撤销修复后保持修复画笔面板可见，方便缩小范围重试
                 self._heal_set_status("")
                 self._refresh_style_panel()
+                self.style_panel.show()
+                self.style_panel.raise_()
+            elif self._tool == "matte" and self._matte_active:
+                # VA56.2：撤销抠图后保持二阶段面板可见，避免看不到「完成抠图」
+                self._refresh_style_panel()
+                self._place_style_panel()
                 self.style_panel.show()
                 self.style_panel.raise_()
             self._fit()
@@ -1460,9 +1479,16 @@ class Canvas(CanvasOcrMixin, CanvasMatteMixin, CanvasHealMixin, CanvasGeomMixin,
         if self._ocr_active():
             return
         if self._mode == "panning" and ev.button() == Qt.MiddleButton:
+            # VA56.2：中键平移结束只恢复浏览状态，不能重跑 _set_tool——那会清掉
+            # 修复画笔刚涂好的遮罩、重置裁剪引导或重新触发抠图识别。
             self._mode = "idle"
             self._pan_origin = None
-            self._set_tool(self._tool)
+            if self._tool in ("matte", "heal"):
+                self.setCursor(Qt.CrossCursor)
+            elif self._tool == "text":
+                self.setCursor(Qt.IBeamCursor)
+            else:
+                self.setCursor(Qt.ArrowCursor)
             ev.accept()
             return
         # VA54：锚点 / 控制柄拖动收尾

@@ -726,7 +726,7 @@ def test_v511_version_in_about() -> None:
     from i18n_docs import about_html
     from snapui import ABOUT_HTML, APP_VERSION
 
-    record("AV1 版本号常量为 VA56.1", APP_VERSION == "VA56.1", APP_VERSION)
+    record("AV1 版本号常量为 VA56.2", APP_VERSION == "VA56.2", APP_VERSION)
     record("AV2 简中关于正文含版本号",
            f"版本：{APP_VERSION}" in ABOUT_HTML, APP_VERSION)
 

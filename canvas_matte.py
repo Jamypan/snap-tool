@@ -29,6 +29,8 @@ class CanvasMatteMixin:
 
     # ------------------------------------------ VA54.1 抠图选区（PS 选择主体式）
     def _matte_clear_sel(self) -> None:
+        # VA56.2：清空选区的同时退出二阶段，避免「已抠图」状态残留到别的工具/下次进入
+        self._matte_active = False
         self._matte_gc = None
         self._matte_preview = None
         self._matte_soft = None
@@ -45,6 +47,20 @@ class CanvasMatteMixin:
         self._matte_outline_cursor = None
         self._matte_guide_ai_res = None
         self._matte_bool_mode = ""
+        sp = getattr(self, "style_panel", None)
+        if sp is not None and hasattr(sp, "set_matte_stage"):
+            sp.set_matte_stage(False)
+
+    def _matte_reset_session(self) -> None:
+        """VA56.2：彻底结束本轮抠图（含未闭合的磁性套索与鼠标模式）。
+
+        切换工具、底图被其它高级功能改写后调用，保证下次进入抠图一定基于当前
+        底图重新识别，不会沿用旧图选区或旧轮廓把新操作覆盖掉。
+        """
+        if self._mode in ("matte_outline", "matte_seeding"):
+            self._mode = "idle"
+            self.setCursor(Qt.ArrowCursor)
+        self._matte_clear_sel()
 
     def _matte_seed_dab(self, mask: np.ndarray, pos: QPoint) -> None:
         """在种子掩码上画一个圆盘 dab（只动局部窗口，避免整图运算）。"""
@@ -131,6 +147,13 @@ class CanvasMatteMixin:
             return
         if self._matte_preview is not None and not force:
             return
+        # VA56.2：重新识别前清掉上一轮残留（阶段/布尔/套索），确保全新选区
+        self._matte_outline_pending = False
+        self._matte_outline_pts = []
+        self._matte_edge_map = None
+        self._matte_guide_ai_res = None
+        self._matte_bool_mode = ""
+
         from PySide6.QtWidgets import QApplication
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -152,6 +175,7 @@ class CanvasMatteMixin:
             self._matte_add = None
             self._matte_rm = None
             self._matte_dirty = False
+            self._matte_source = None
             self._matte_rebuild_overlay()
             if hasattr(self.style_panel, "set_matte_stage"):
                 self.style_panel.set_matte_stage(False)
@@ -253,15 +277,15 @@ class CanvasMatteMixin:
                 prev, soft = matting.boolean_select(
                     self._matte_preview, ol, bool_mode,
                     soft=self._matte_soft)
-                self._matte_preview, self._matte_soft = prev, soft
-                if self._matte_gc is not None:
-                    # GrabCut 路径同步更新底掩码，后续笔刷重算才不会丢掉布尔结果
+                self._matte_preview = prev
+                # 非 AI 路径不保留 soft，确保「执行抠图」始终按最新选区预览写 alpha
+                self._matte_soft = soft if self._matte_engine == "ai" else None
+                if self._matte_engine != "ai":
+                    # GrabCut 路径同步重建底掩码，后续笔刷重算才不会丢掉布尔结果
                     import cv2
                     self._matte_gc = np.where(
                         prev > 0, cv2.GC_FGD, cv2.GC_BGD
                     ).astype(np.uint8)
-                self._matte_add = None
-                self._matte_rm = None
                 self._matte_dirty = False
                 self._matte_rebuild_overlay()
                 if hasattr(self.style_panel, "set_matte_engine"):
@@ -274,8 +298,21 @@ class CanvasMatteMixin:
                     self.update()
                     return
                 prev, soft, gc, engine = result
-                self._matte_preview, self._matte_soft = prev, soft
-                self._matte_gc, self._matte_engine = gc, engine
+                self._matte_preview = prev
+                # VA56.2：只有 AI 路径使用连续 soft alpha；GrabCut 路径置空，
+                # 否则后续「加入主体」重算预览后 apply_matte 仍拿旧 soft 写回，
+                # 新增部分会被静默丢掉（套索后加入主体「有时无效」的根因）。
+                self._matte_soft = soft if engine == "ai" else None
+                if engine != "ai":
+                    # VA56.2：GrabCut 路径以最终选区重建底掩码（含 GrabCut 回落
+                    # 到轮廓本身的情况），保证后续加入/剔除笔刷能沿该掩码继续细化。
+                    import cv2
+                    self._matte_gc = np.where(
+                        prev > 0, cv2.GC_FGD, cv2.GC_BGD
+                    ).astype(np.uint8)
+                else:
+                    self._matte_gc = None
+                self._matte_engine = engine
                 self._matte_add = None
                 self._matte_rm = None
                 self._matte_dirty = False
@@ -297,6 +334,8 @@ class CanvasMatteMixin:
             self._matte_add, self._matte_rm)
         if res is not None:
             self._matte_gc, self._matte_preview = res
+            # GrabCut 重算后底图选区以 preview 为准，丢弃之前可能残留的 binary soft
+            self._matte_soft = None
         self._matte_dirty = False
         self._matte_rebuild_overlay()
         self.update()
@@ -321,6 +360,12 @@ class CanvasMatteMixin:
         self._matte_overlay = None
         if hasattr(self.style_panel, "set_matte_stage"):
             self.style_panel.set_matte_stage(True)
+        # _push_image_snapshot 会收起面板；执行抠图后要立刻回到二阶段面板，
+        # 否则用户看不到「边缘优化 / 完成抠图」，只能切走工具导致状态错乱。
+        self._refresh_style_panel()
+        self._place_style_panel()
+        self.style_panel.show()
+        self.style_panel.raise_()
         self.update()
         return True
 
@@ -339,12 +384,15 @@ class CanvasMatteMixin:
         return True
 
     def finish_matte(self) -> bool:
-        """完成抠图：退出笔刷修正态，清掉选区与抠图底图。"""
+        """完成抠图：退出笔刷修正态，清掉选区与选区底图，回到选择工具。"""
         if not self._matte_active:
             return False
-        self._matte_active = False
-        self._matte_clear_sel()
+        self._matte_reset_session()
         self._selected = None
         self._on_select_changed()
+        if self._tool == "matte":
+            self._set_tool("select")
+            if getattr(self.toolbar, "current", "select") != "select":
+                self.toolbar._on_tool("select")
         self.update()
         return True

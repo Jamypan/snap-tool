@@ -319,6 +319,9 @@ from selftest_v548_v559 import (
     test_v548_outline_guided_matting, test_v549_magnetic_lasso, test_v550_hybrid_edge_and_bool_range, test_v551_heal_brush, test_v552_open_image_file, test_v553_heal_refine_quality,
     test_v554_watermark_unblend, test_v555_high_alpha_unblend, test_v556_cross_edge_unblend, test_v557_open_image_no_duplicate, test_v558_residual_tip_cleanup, test_v559_ai_inpaint,
 )
+from selftest_v562_fixes import (
+    test_v562_mix_matte_heal, test_v562_magnetic_band_and_add_subject,
+)
 
 
 if __name__ == "__main__":
@@ -413,6 +416,8 @@ if __name__ == "__main__":
     test_v557_open_image_no_duplicate()
     test_v558_residual_tip_cleanup()
     test_v559_ai_inpaint()
+    test_v562_mix_matte_heal()
+    test_v562_magnetic_band_and_add_subject()
 
     print("=" * 66)
     failed = [n for n, s, _ in results if s == FAIL]

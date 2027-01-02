@@ -161,6 +161,7 @@ class CanvasHealMixin:
     def _start_heal_ai(self, ratio: float) -> bool:
         """后台线程跑本机 LaMa，界面保持可响应并显示等待提示。"""
         self._heal_ai_busy = True
+        self._heal_ai_cancel = False
         self._heal_ai_ratio = ratio
         self._heal_set_status(HEAL_MSG_AI_RUNNING)
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -182,6 +183,15 @@ class CanvasHealMixin:
         QApplication.restoreOverrideCursor()
         self._heal_ai_busy = False
         ratio = getattr(self, "_heal_ai_ratio", 0.0)
+        stale = (self._tool != "heal"
+                 or getattr(self, "_heal_ai_cancel", False))
+        self._heal_ai_cancel = False
+        if stale:
+            # 等待期间已切换工具：丢弃本次结果，避免旧图覆盖新工具底图
+            self._heal_clear_mask(reset_status=False)
+            self._heal_set_status("")
+            self.update()
+            return
         if result is None:
             self._heal_set_status(HEAL_MSG_FAIL)
             self.update()
@@ -192,7 +202,10 @@ class CanvasHealMixin:
         """统一的撤销栈 / 底图替换 / 遮罩清理与状态提示。"""
         self._push_image_snapshot()
         self.base = result
+        # VA56.2：底图被修复改写，结束可能残留的抠图会话（选区/套索都基于旧图）
+        self._matte_reset_session()
         self._heal_clear_mask(reset_status=False)
+        self._heal_cursor = None
         if how == "unblend":
             self._heal_set_status(HEAL_MSG_UNBLEND)
         elif how == "ai":
